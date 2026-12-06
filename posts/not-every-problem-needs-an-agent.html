@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Reflections on GenAI, learning, building, and choosing the right problems to solve.">
+  <meta name="theme-color" content="#ffffff">
+  <title>Not every problem needs an agent — Hamza Mawaz Khan</title>
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="page">
+    <header><a class="name" href="../">Hamza Mawaz Khan</a></header>
+    <main id="main" class="post" tabindex="-1">
+      <a class="back-link" href="../">All posts</a>
+      <article aria-labelledby="post-title">
+        <h1 id="post-title">Not every problem needs an agent</h1>
+        <p class="byline">Hamza Mawaz Khan</p>
+        <p>Over the last few years, I&#x27;ve noticed a subtle change in how AI problems are sometimes approached. Instead of starting with the problem and determining the appropriate technique, there is a growing temptation to start with GenAI and search for ways to apply it.</p>
+        <p>I think that&#x27;s backwards.</p>
+        <p>There is still immense value sitting within the structured data of most organizations that traditional ML techniques can unlock. If the problem is predicting whether a customer will churn, forecasting demand, or classifying an operational outcome based on structured features, an XGBoost may provide significantly more value than building a custom GPT or an agent around the problem.</p>
+        <p>This isn&#x27;t to say that GenAI isn&#x27;t valuable. LLMs have opened up an entirely new class of problems that were previously difficult to solve, particularly when working with unstructured text, natural-language interfaces, retrieval, and generation. In many systems, traditional ML and GenAI can also complement each other rather than compete.</p>
+        <p>What has changed for me is the importance I place on choosing the technology <em>after</em> understanding the problem. The goal shouldn&#x27;t be to find a problem for an agent to solve; it should be to understand the problem deeply enough to determine whether an agent is needed at all.</p>
+        <h2>The ability to build and experiment has become drastically more efficient</h2>
+        <p>Four years ago, while working at a startup and building ML-based forecasting models, seemingly small implementation details would slow down the model development process. Cleaning a noisy dataset, for example, required spending time recalling the right regex syntax, searching through documentation, testing different expressions, and debugging edge cases before getting back to the actual modeling problem.</p>
+        <p>Today, GenAI has compressed much of that work. The same data cleaning task is often solved by few-shot prompting an LLM or providing the relevant column and asking the model which in turn instantly generates the code for cleaning the data. Regex is a small example, but the effect compounds across the ML lifecycle.</p>
+        <p>This in turn has allowed me to move exponentially faster across the ML development lifecycle and spend more time on analysis, feature engineering, iteration rather than writing code for cleaning the data.</p>
+        <h2>Working across the stack has become significantly easier</h2>
+        <p>Back in my first job, I used unsupervised clustering on geographic coordinates to create delivery zones and forecasted demand within those clusters. To communicate the results to stakeholders, I wanted to visualize the predictions on a map. This required me to go beyond the ML work and spend a couple of weeks learning React, integrating the Mapbox API, and connecting the application to a Django backend with the help of a senior engineer.</p>
+        <p>Today, coding tools like Codex allow me to build something similar in minutes rather than weeks. I can describe what I want, provide context around the data and model outputs, and quickly get to a functional application that I can iterate on.</p>
+        <p>I&#x27;m still grateful I learned to build these systems without GenAI. Understanding how the different pieces fit together helps me evaluate generated code, identify problems, and give coding tools better instructions. The difference today is that I can spend more time thinking about <em>what</em> to build and <em>how</em> to communicate the results, rather than the implementation itself.</p>
+        <h2>Learning has become much easier</h2>
+        <p>A few years ago, I would spend hours searching Medium for articles related to a recommendation system problem I was working on. I relied on authors explaining the mathematics and implementation thoroughly enough for me to understand and reproduce the models. If something didn&#x27;t make sense, I would search for another explanation, dig through documentation, or leave a comment hoping the author would respond.</p>
+        <p>Today, much of my learning happens with GenAI, and the feedback loop is almost instantaneous. I can start by asking for a concept to be explained as if I were three years old and progressively move into the mathematics, question specific parts, ask for counterexamples, and explore different explanations until the intuition clicks.</p>
+        <p>The information was largely available before GenAI. What has changed is the feedback loop between having a question and reaching understanding, allowing me to develop intuition and understand first principles much faster.</p>
+        <h2>Conclusion</h2>
+        <p>Over the last four years, the biggest change I&#x27;ve experienced hasn&#x27;t been a particular model or algorithm. It&#x27;s how much faster it has become to learn, experiment, work across the stack, and turn an idea into something usable.</p>
+        <p>As execution becomes easier, though, I think judgment becomes even more important. Understanding which problems are worth solving, choosing the right approach, knowing what the output actually means, and ultimately determining whether what you&#x27;ve built creates real value.</p>
+        <p>The ability to build is becoming more accessible. Knowing what to build is becoming more valuable.</p>
+      </article>
+    </main>
+    <footer>
+      <nav aria-label="Contact and profiles">
+        <a href="https://github.com/HamzaMawazKhan">GitHub</a>
+        <a href="https://www.linkedin.com/in/hamzamawazkhan/">LinkedIn</a>
+        <a href="mailto:hamzamawazk@gmail.com">Email</a>
+      </nav>
+    </footer>
+  </div>
+</body>
+</html>
