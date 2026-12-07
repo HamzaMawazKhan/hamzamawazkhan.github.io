@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="What I learned from fine-tuning small language models to summarize conversations: learning rate, adapter capacity, and matching training settings to the data.">
+  <meta name="theme-color" content="#ffffff">
+  <title>SFT experiment: summarizing conversations — Hamza Mawaz Khan</title>
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="page">
+    <header><a class="name" href="../">Hamza Mawaz Khan</a></header>
+    <main id="main" class="post" tabindex="-1">
+      <a class="back-link" href="../">All posts</a>
+      <article aria-labelledby="post-title">
+        <h1 id="post-title">SFT experiment: summarizing conversations</h1>
+        <p class="byline">Hamza Mawaz Khan · <time datetime="2026-12-07">December 7, 2026</time></p>
+        <p>I wanted to see what supervised fine-tuning (SFT) changes in practice. The task was simple: turn a conversation into a short summary.</p>
+        <p>I fine-tuned Qwen2.5-Instruct’s 0.5B and 1.5B models on DialogSum using LoRA, which updates adapters while keeping the base weights frozen. I ran six comparisons, changing one setting at a time, with 250 optimizer updates per run.</p>
+        <h2>What changing the settings did</h2>
+        <p>Each validation comparison below uses the <strong>lowest recorded loss</strong> for that run. Stars mark those points on the curves; the bars show their values and update numbers.</p>
+        <p><strong>Learning rate controls the size of the updates.</strong> At <code>2e-3</code>, training loss spiked and the model eventually fit the training examples more closely, but performed worse on unseen conversations. At <code>2e-5</code>, learning was steadier and its lowest validation loss was better: 1.116 versus 1.463.</p>
+        <figure>
+          <a href="../assets/sft-experiments/learning_rate.png" aria-label="Enlarge learning rate graph"><img src="../assets/sft-experiments/learning_rate.png" alt="The higher learning rate lowers training loss more, but increases validation loss." width="2080" height="1440" loading="lazy" decoding="async"></a>
+          <figcaption>Lower learning rate: steadier learning, less overfitting. Select to enlarge.</figcaption>
+        </figure>
+        <p><strong>LoRA rank controls adapter capacity.</strong> Rank 64 gave the model more trainable parameters than rank 4. Rank 4 reached a slightly lower minimum validation loss: 1.088 versus 1.130. Rank 64 then overfit more heavily.</p>
+        <figure>
+          <a href="../assets/sft-experiments/rank.png" aria-label="Enlarge rank graph"><img src="../assets/sft-experiments/rank.png" alt="Rank 64 fits the training data more closely, while rank 4 has lower validation loss." width="2080" height="1440" loading="lazy" decoding="async"></a>
+          <figcaption>Rank 4 has a slightly better minimum; rank 64 deteriorates more afterward. Select to enlarge.</figcaption>
+        </figure>
+        <p><strong>Data size changed what the model could learn.</strong> With 4,000 examples, the lowest validation loss was 1.042 versus 1.167 with 200. Repeatedly revisiting the smaller dataset then led to memorization.</p>
+        <figure>
+          <a href="../assets/sft-experiments/data_size.png" aria-label="Enlarge data size graph"><img src="../assets/sft-experiments/data_size.png" alt="Training loss approaches zero with 200 examples while validation loss rises; 4,000 examples generalize better." width="2080" height="1440" loading="lazy" decoding="async"></a>
+          <figcaption>More distinct examples reduce overfitting at the same update budget. Select to enlarge.</figcaption>
+        </figure>
+        <p><strong>The loss objective changed what it learned from.</strong> Full-sequence and completion-only training reached similar minimum summary-only validation losses: 1.102 and 1.109. Full-sequence training deteriorated less afterward.</p>
+        <figure>
+          <a href="../assets/sft-experiments/loss_objective.png" aria-label="Enlarge loss objective graph"><img src="../assets/sft-experiments/loss_objective.png" alt="The two objectives reach similar minimum summary-only validation losses, but completion-only training deteriorates more afterward." width="2080" height="1440" loading="lazy" decoding="async"></a>
+          <figcaption>Similar best validation losses; different amounts of later overfitting. Select to enlarge.</figcaption>
+        </figure>
+        <p><strong>Prompt wording needed matching examples.</strong> The original and one-sentence prompts reached similar minimum losses: 1.109 and 1.106. Five final-checkpoint outputs showed no clear style improvement; the training answers still included multiple sentences.</p>
+        <figure>
+          <a href="../assets/sft-experiments/prompt.png" aria-label="Enlarge prompt graph"><img src="../assets/sft-experiments/prompt.png" alt="The original and one-sentence prompts have nearly identical minimum validation losses." width="2080" height="1440" loading="lazy" decoding="async"></a>
+          <figcaption>Nearly identical minimum validation losses for the two prompts. Select to enlarge.</figcaption>
+        </figure>
+        <p><strong>A bigger model learned faster, but still overfit.</strong> The 1.5B model reached 0.956 validation loss at update 50; 0.5B reached 1.109 at update 125. Continuing to 250 worsened both.</p>
+        <figure>
+          <a href="../assets/sft-experiments/model_size.png" aria-label="Enlarge model size graph"><img src="../assets/sft-experiments/model_size.png" alt="The 1.5B model achieves its lowest validation loss at update 50 and the 0.5B model at update 125; both worsen afterward." width="2080" height="1440" loading="lazy" decoding="async"></a>
+          <figcaption>The larger model reaches its best validation loss earlier, then overfits. Select to enlarge.</figcaption>
+        </figure>
+        <h2>Did the summaries improve?</h2>
+        <p>ROUGE-L measures overlap with reference summaries. On the same 100 test conversations, both models improved. These scores use the <strong>final checkpoints</strong>; ROUGE was not measured at the lowest-validation-loss checkpoints:</p>
+        <div class="table-scroll" role="region" aria-label="ROUGE-L results" tabindex="0">
+          <table><thead><tr><th scope="col">Model</th><th scope="col">Before SFT</th><th scope="col">After SFT</th></tr></thead><tbody>
+            <tr><th scope="row">0.5B</th><td>17.09</td><td>30.31</td></tr>
+            <tr><th scope="row">1.5B</th><td>19.95</td><td>33.22</td></tr>
+          </tbody></table>
+        </div>
+        <figure>
+          <a href="../assets/sft-experiments/test_rouge.png" aria-label="View ROUGE comparison at full size"><img src="../assets/sft-experiments/test_rouge.png" alt="ROUGE-1, ROUGE-2, and ROUGE-L improve after fine-tuning for both model sizes." width="2560" height="640" loading="lazy" decoding="async"></a>
+          <figcaption>Scores from the final 250-update models. Select the graph to enlarge it.</figcaption>
+        </figure>
+        <p>Summaries became shorter and closer to the references, but some still confused people or invented relationships. Better ROUGE did not guarantee factual accuracy.</p>
+        <h2>The main lesson: match the settings to the data</h2>
+        <p>Increasing the learning rate or adapter capacity made the model fit its training examples more aggressively. With limited data, that often meant more memorization rather than better summaries.</p>
+        <p>For me, tuning means balancing how quickly the model changes, how much capacity it has, and how much varied data it sees. In this setup, smaller updates and adapters were more forgiving, though some differences at the best checkpoint were small. Validation loss and the generated summaries showed whether those changes were useful.</p>
+        <aside class="method-note" aria-label="Scope of the results"><p>Single-seed experiments; findings apply to this setup. Generation was capped at 100 new tokens: 23 original 0.5B outputs hit that limit, versus none after fine-tuning.</p></aside>
+      </article>
+    </main>
+    <footer>
+      <nav aria-label="Contact and profiles">
+        <a href="https://github.com/HamzaMawazKhan">GitHub</a>
+        <a href="https://www.linkedin.com/in/hamzamawazkhan/">LinkedIn</a>
+        <a href="mailto:hamzamawazk@gmail.com">Email</a>
+      </nav>
+    </footer>
+  </div>
+</body>
+</html>

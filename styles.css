@@ -24,3 +24,17 @@ nav a { padding-block: .5rem; }
 .post .byline { color: #666; font-size: .875rem; margin: 0 0 3rem; }
 .post h2 { font-size: 1.375rem; font-weight: 500; line-height: 1.35; letter-spacing: -.025em; margin: 2.75rem 0 1.25rem; }
 .post p { font-size: 1.0625rem; line-height: 1.8; margin: 0 0 1.25rem; overflow-wrap: break-word; }
+
+/* Article figures stay within the reading column; full-size images open on click. */
+.post figure { margin: 2rem 0 2.75rem; }
+.post figure a { display: block; }
+.post img { display: block; width: 100%; height: auto; border: 1px solid #eee; }
+.post figcaption { margin-top: .75rem; color: #555; font-size: .875rem; line-height: 1.65; }
+.post code { font-size: .9em; background: #f5f5f5; padding: .1em .3em; overflow-wrap: anywhere; }
+.post .table-scroll { overflow-x: auto; margin: 2rem 0; }
+.post table { border-collapse: collapse; width: 100%; font-size: .9375rem; }
+.post caption { text-align: left; color: #555; margin-bottom: .75rem; font-size: .875rem; }
+.post th, .post td { text-align: left; padding: .65rem .6rem; border-bottom: 1px solid #ddd; white-space: nowrap; }
+.post th { font-weight: 600; }
+.post .method-note { border-top: 1px solid #ddd; margin-top: 3rem; }
+.post .method-note p { color: #555; font-size: .9375rem; }
