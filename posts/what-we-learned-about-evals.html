@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Lessons from evaluating dialogue summarizers: metric blind spots, speaker attribution, coverage, source-grounded reviews and fresh test sets.">
+  <meta name="theme-color" content="#ffffff">
+  <title>What we learned about building evals — Hamza Mawaz Khan</title>
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="page">
+    <header><a class="name" href="../">Hamza Mawaz Khan</a></header>
+    <main id="main" class="post" tabindex="-1">
+      <a class="back-link" href="../">All posts</a>
+      <article aria-labelledby="post-title">
+<h1 id="post-title">What we learned about building evals</h1>
+<p class="byline">Hamza Mawaz Khan · <time datetime="2026-12-09">December 9, 2026</time></p>
+<p>Our biggest lesson was that <strong>building an eval starts with a question about what “good” means—not with choosing a metric.</strong></p>
+<p>We wanted a model to summarize conversations. Initially, we measured whether it learned the reference summaries and produced similar text. But reading its outputs exposed a more specific requirement: <strong>could it preserve a fact without changing who said or did it?</strong></p>
+<p>That changed how we evaluated the model.</p>
+<h2>What does each metric actually tell us?</h2>
+<p>Validation loss asks: <em>How much probability does the model assign to the reference tokens, given the correct preceding tokens?</em></p>
+<p>ROUGE asks: <em>How much does the generated summary overlap with the reference?</em></p>
+<p>Neither directly asks: <em>Did the right person request the refund?</em></p>
+<p>For example:</p>
+<blockquote><p>Alice requested a refund. Bob offered a replacement.</p></blockquote>
+<p>A summary saying “Bob requested a refund” retains familiar words and a plausible sentence structure. Yet it changes the meaning.</p>
+<p>The lesson is to <strong>describe what a metric measures—and what it leaves unanswered</strong>. A convenient score becomes dangerous when we interpret it as evidence for a broader claim.</p>
+<h2>Can one improvement hide another failure?</h2>
+<p>Our curated-target model captured more information, but made more attribution mistakes:</p>
+<div class="table-scroll"><table><caption>Selected checkpoints on the reused validation set</caption><thead><tr><th scope="col">Measure</th><th scope="col">Original targets</th><th scope="col">Curated targets</th></tr></thead><tbody><tr><th scope="row">Key-fact coverage</th><td>47.5%</td><td>60.2%</td></tr><tr><th scope="row">Summaries with speaker errors</th><td>20/100</td><td>32/100</td></tr></tbody></table></div>
+<p>These results came from the validation set used for checkpoint selection, so they describe that comparison rather than an independent estimate of generalization.</p>
+<p>Looking only at coverage, we might have called the curated model better. Looking only at errors, we would have missed that it retained more useful information.</p>
+<p>This raises a practical question: <strong>what trade-offs are acceptable for your application?</strong> A meeting summary that omits a minor detail may be usable. One that assigns a commitment to the wrong colleague may not be.</p>
+<p>Keep the component measures visible, even if you combine them into a selection score.</p>
+<h2>What should the evaluator treat as the source of truth?</h2>
+<p>We needed to check generated summaries against the <strong>original conversation</strong>, not merely the reference summary.</p>
+<p>A reference can omit a valid fact. It can also contain an error. Matching it does not automatically establish correctness.</p>
+<p>Our review used source-grounded speaker maps and essential facts. Coverage gave full credit for a preserved fact, half credit for partial preservation, and no credit for omission:</p>
+<div class="equation" role="group" aria-label="Coverage equals fully preserved facts plus half of partially preserved facts, divided by essential facts"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><mi>C</mi><mo>=</mo><mfrac><mrow><mi>F</mi><mo>+</mo><mn>0.5</mn><mi>P</mi></mrow><mi>E</mi></mfrac></mrow></math></div>
+<p>Here, <var>F</var> counts fully preserved facts, <var>P</var> partially preserved facts, and <var>E</var> essential facts.</p>
+<p>But the formula does not remove judgment. <strong>What makes a fact essential? When is a paraphrase partial rather than complete?</strong> Those decisions need written examples and consistent annotation rules.</p>
+<p>The annotations themselves also need review. An evaluator’s mistake can otherwise become a misleading model score.</p>
+<h2>Are we counting mistakes fairly?</h2>
+<p>We reported the number of summaries containing speaker errors. That answers a useful question:</p>
+<blockquote><p>How often would a reader encounter a summary with at least one attribution mistake?</p></blockquote>
+<p>It does not tell us how many mistakes each summary contains, or how many opportunities it had to make one.</p>
+<p>A longer summary may contain more correctly attributed facts and more incorrect ones. A very short summary may avoid errors by saying almost nothing.</p>
+<p>For someone extending this eval, I would keep our summary-level measure and add <strong>claim-level attribution accuracy</strong>, alongside coverage and output length. We did not establish that fuller summaries <em>caused</em> the increase in errors; those extra measures would help investigate the relationship.</p>
+<h2>Why inspect individual examples after calculating scores?</h2>
+<p>Scores tell us where to investigate. Examples help explain what happened.</p>
+<p>In our outputs, the curated model sometimes corrected the speaker attached to a concern while introducing an unsupported agreement. Elsewhere, it preserved a compensation request but assigned it to the company instead of the complainant.</p>
+<p>Those are different failures. Grouping everything under “incorrect” would make it harder to decide what to change.</p>
+<p>Useful error categories included:</p>
+<ul><li><strong>Wrong actor:</strong> a valid action assigned to the wrong person.</li><li><strong>Unsupported claim:</strong> an event or agreement absent from the conversation.</li><li><strong>Missing fact:</strong> important information omitted.</li><li><strong>Changed certainty or outcome:</strong> a suggestion presented as a decision, or an intention as a completed action.</li></ul>
+<p>The question after each example should be: <strong>what would the model have needed to preserve or avoid for this answer to be acceptable?</strong></p>
+<h2>How do we stop the eval from becoming another training target?</h2>
+<p>We used validation results to choose checkpoints and guide subsequent changes. That makes validation useful—but increasingly familiar.</p>
+<p>Even without training directly on those conversations, repeated decisions can adapt the experiment to their particular cases.</p>
+<p>That is why the final question must be asked on fresh data:</p>
+<blockquote><p>After freezing the model, checkpoint and evaluation rules, does the improvement still hold?</p></blockquote>
+<p>Our reused validation comparison cannot settle that. A separate test set is needed, and one training seed cannot tell us how stable the result is across runs.</p>
+<p>What we learned is that an eval is a <strong>structured argument for why a model is useful</strong>. Its metrics, source annotations, error categories and held-out examples should all support that argument. If a score improves but the model becomes less trustworthy, the eval needs to make that visible—not average it away.</p>
+<h2>Code</h2>
+<p>Explore the <a class="source-link" href="https://github.com/HamzaMawazKhan/dialogue-sft-experiments/blob/main/review_actor_outputs.py">output review code</a>, <a class="source-link" href="https://github.com/HamzaMawazKhan/dialogue-sft-experiments/blob/main/select_actor_checkpoints.py">checkpoint selection</a> and <a class="source-link" href="https://github.com/HamzaMawazKhan/dialogue-sft-experiments/blob/main/evidence/selected-judgments.json">recorded judgments</a>. The <a class="source-link" href="https://github.com/HamzaMawazKhan/dialogue-sft-experiments/blob/main/docs/curation.md">experiment guide</a> explains the evaluation setup and replay limitations.</p>
+      </article>
+    </main>
+    <footer>
+      <nav aria-label="Contact and profiles">
+        <a href="https://github.com/HamzaMawazKhan">GitHub</a>
+        <a href="https://www.linkedin.com/in/hamzamawazkhan/">LinkedIn</a>
+        <a href="mailto:hamzamawazk@gmail.com">Email</a>
+      </nav>
+    </footer>
+  </div>
+</body>
+</html>
