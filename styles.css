@@ -38,3 +38,11 @@ nav a { padding-block: .5rem; }
 .post th { font-weight: 600; }
 .post .method-note { border-top: 1px solid #ddd; margin-top: 3rem; }
 .post .method-note p { color: #555; font-size: .9375rem; }
+
+.post blockquote { margin: 1.5rem 0; padding: .25rem 1.25rem; border-left: 2px solid #b8c5bf; }
+.post blockquote p { margin: 0; }
+.post ul { padding-left: 1.4rem; line-height: 1.8; }
+.post li { margin-bottom: .5rem; }
+.post .source-link { text-decoration: underline; text-underline-offset: .2em; }
+.equation { overflow-x: auto; padding: 1.5rem .5rem; margin: 1.5rem 0; background: #faf9f6; border: 1px solid #eee; }
+.equation math { font-size: 1.2rem; }

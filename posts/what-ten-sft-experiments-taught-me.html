@@ -69,6 +69,8 @@
         <p>Increasing the learning rate or adapter capacity made the model fit its training examples more aggressively. With limited data, that often meant more memorization rather than better summaries.</p>
         <p>For me, tuning means balancing how quickly the model changes, how much capacity it has, and how much varied data it sees. In this setup, smaller updates and adapters were more forgiving, though some differences at the best checkpoint were small. Validation loss and the generated summaries showed whether those changes were useful.</p>
         <aside class="method-note" aria-label="Scope of the results"><p>Single-seed experiments; findings apply to this setup. Generation was capped at 100 new tokens: 23 original 0.5B outputs hit that limit, versus none after fine-tuning.</p></aside>
+        <h2>Code</h2>
+        <p><a class="source-link" href="https://github.com/HamzaMawazKhan/dialogue-sft-experiments/blob/main/docs/hyperparameters.md">View the notebook, training code and evaluation scripts on GitHub</a>. The repository includes the recorded results needed to regenerate the comparison graphs.</p>
       </article>
     </main>
     <footer>
