@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Source-checked SFT targets improved summary coverage but increased speaker errors. The experiment, graphs, real examples and loss-function explanation.">
+  <meta name="theme-color" content="#ffffff">
+  <title>SFT experiment: more detail, more mistakes — Hamza Mawaz Khan</title>
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="page">
+    <header><a class="name" href="../">Hamza Mawaz Khan</a></header>
+    <main id="main" class="post" tabindex="-1">
+      <a class="back-link" href="../">All posts</a>
+      <article aria-labelledby="post-title">
+        <h1 id="post-title">SFT experiment: more detail, more mistakes</h1>
+<p class="byline">Hamza Mawaz Khan · <time datetime="2026-12-09">December 9, 2026</time></p>
+<p>I fine-tuned a conversation summarizer to preserve more information. It did—but it also made more mistakes about who said or did something.</p>
+<h2>The setup and data curation</h2>
+<p>I used Qwen2.5-1.5B-Instruct and the same 200 training conversations for two models:</p>
+<ul><li><strong>Baseline:</strong> original reference summaries.</li><li><strong>Curated:</strong> fuller summaries checked against the conversations, preserving speakers, important facts, and the distinction between proposed and completed actions.</li></ul>
+<p>Each conversation also had a version with speaker labels swapped consistently in the dialogue and summary. That produced 400 training examples per model, intended to discourage shortcuts based on speaker labels.</p>
+<p>Both models used LoRA rank 16, a learning rate of <code>5e-5</code>, and 50 training updates. Loss was computed only on summary tokens. Checkpoints were saved every five updates.</p>
+<p>I screened checkpoints on 25 validation conversations, then evaluated three finalists per model on the full 100-conversation validation set. Selection rewarded information coverage in summaries without speaker errors.</p>
+<h2>How training progressed</h2>
+<figure><a href="../assets/sft-curation/experiment-trajectory.png" aria-label="Enlarge training and screening graphs"><img src="../assets/sft-curation/experiment-trajectory.png" width="2520" height="864" alt="Training losses generally fall. Curated development loss reaches its minimum at update 5 then rises, while speaker errors fluctuate across checkpoints." decoding="async"></a><figcaption>Training, development and checkpoint screening. Stars mark minimum development loss. Select to enlarge.</figcaption></figure>
+<p>Both training losses generally fell. However, the curated model’s development loss reached its minimum at update 5, then rose. Speaker errors fluctuated rather than steadily improving.</p>
+<p>The development references retained the original summary style, so this divergence could reflect both overfitting and a mismatch with the rewritten targets. The curves alone cannot separate those explanations.</p>
+<h2>The result</h2>
+<figure><a href="../assets/sft-curation/curation-comparison.png" aria-label="Enlarge validation comparison"><img src="../assets/sft-curation/curation-comparison.png" width="1800" height="936" alt="On 100 validation conversations, original versus curated target models have 47.5 versus 60.2 percent key-fact coverage and 20 versus 32 summaries with speaker errors." loading="lazy" decoding="async"></a><figcaption>Selected checkpoints: baseline update 25 and curated update 15. Select to enlarge.</figcaption></figure>
+<p><strong>Coverage rose from 47.5% to 60.2%, but summaries with speaker errors increased from 20 to 32 out of 100.</strong></p>
+<p>Two real examples make this concrete. Quotes below are excerpts.</p>
+<p><strong>A mistake it fixed:</strong> Person1, discussing a fish tank, says, “That might be quite expensive.” The baseline incorrectly assigned that concern to Person2. The curated model correctly wrote:</p>
+<blockquote><p>“#Person1# is concerned about cost…”</p></blockquote>
+<p>But it also claimed Person1 agreed to go shopping, which wasn’t explicitly confirmed.</p>
+<p><strong>A mistake it introduced:</strong> John complains about damaged tapes and says, “I demand compensation for the lost tapes as well.” The baseline correctly identified John as the complainant. The curated model wrote:</p>
+<blockquote><p>“The company promises repairs but demands compensation for lost tapes.”</p></blockquote>
+<p>The compensation detail survived. Its owner changed.</p>
+<h2>Why can the loss miss this?</h2>
+<p>For a dialogue <var>x</var> and reference summary <var>y</var>, completion-only SFT minimizes the average negative log-probability of the reference tokens:</p>
+<div class="equation" role="group" aria-label="SFT loss equation"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><msub><mi>ℒ</mi><mtext>SFT</mtext></msub><mo>=</mo><mo>−</mo><mfrac><mn>1</mn><mi>T</mi></mfrac><munderover><mo>∑</mo><mrow><mi>t</mi><mo>=</mo><mn>1</mn></mrow><mi>T</mi></munderover><mi>log</mi><msub><mi>p</mi><mi>θ</mi></msub><mo>(</mo><msub><mi>y</mi><mi>t</mi></msub><mo>|</mo><mi>x</mi><mo>,</mo><msub><mi>y</mi><mrow><mo>&lt;</mo><mi>t</mi></mrow></msub><mo>)</mo></mrow></math></div>
+<p>Here, <var>T</var> is the number of summary tokens. Each prediction uses the dialogue and the preceding <strong>reference</strong> tokens. This is the standard token-level training objective. <a class="source-link" href="https://huggingface.co/docs/trl/en/sft_trainer">Hugging Face SFT documentation</a></p>
+<p>Wrong speaker tokens are penalized, but the loss has <strong>no explicit extra penalty for changing who performed an action</strong>.</p>
+<p>Consider an illustrative 100-token summary. If 99 token losses improve by 0.01 each, while one crucial actor token’s loss worsens by 0.5:</p>
+<div class="equation" role="group" aria-label="Illustrative average loss change"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><mi>Δℒ</mi><mo>=</mo><mfrac><mrow><mn>99</mn><mo>(</mo><mo>−</mo><mn>0.01</mn><mo>)</mo><mo>+</mo><mn>0.5</mn></mrow><mn>100</mn></mfrac><mo>=</mo><mo>−</mo><mn>0.0049</mn></mrow></math></div>
+<p>Average loss improves even though the actor prediction gets worse. This illustrates what the objective permits; it is not a measurement from our run.</p>
+<p>Generation adds another difference: the model uses its own previous output. Once it writes “The company,” continuing with “demands compensation” can produce a fluent sentence with the wrong meaning.</p>
+<p>Fuller targets also encourage more facts and relationships, creating more opportunities for errors. That is a plausible explanation for our coverage–accuracy trade-off, but not a proven cause: target length, wording, and content changed together.</p>
+<h2>What I learned</h2>
+<p>Better fitting the training summaries did not guarantee better attribution. The useful evaluation question was: <strong>How much information survived, and did it remain attached to the correct person?</strong></p>
+<h2>Code</h2>
+<p><a class="source-link" href="https://github.com/HamzaMawazKhan/dialogue-sft-experiments/blob/main/docs/curation.md">View the experiment code, curation process and recorded results on GitHub</a>. The repository includes scripts to recreate both graphs without retraining.</p>
+      </article>
+    </main>
+    <footer>
+      <nav aria-label="Contact and profiles">
+        <a href="https://github.com/HamzaMawazKhan">GitHub</a>
+        <a href="https://www.linkedin.com/in/hamzamawazkhan/">LinkedIn</a>
+        <a href="mailto:hamzamawazk@gmail.com">Email</a>
+      </nav>
+    </footer>
+  </div>
+</body>
+</html>
