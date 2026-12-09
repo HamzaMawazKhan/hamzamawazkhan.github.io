@@ -17,7 +17,7 @@
       <a class="back-link" href="../">All posts</a>
       <article aria-labelledby="post-title">
         <h1 id="post-title">SFT experiment: summarizing conversations</h1>
-        <p class="byline">Hamza Mawaz Khan · <time datetime="2026-12-07">December 7, 2026</time></p>
+        <p class="byline">Hamza Mawaz Khan</p>
         <p>I wanted to see what supervised fine-tuning (SFT) changes in practice. The task was simple: turn a conversation into a short summary.</p>
         <p>I fine-tuned Qwen2.5-Instruct’s 0.5B and 1.5B models on DialogSum using LoRA, which updates adapters while keeping the base weights frozen. I ran six comparisons, changing one setting at a time, with 250 optimizer updates per run.</p>
         <h2>What changing the settings did</h2>
