@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="The math behind supervised fine-tuning: next-token prediction, cross-entropy loss, gradient updates, LoRA and why lower loss can still mean factual errors.">
+  <meta name="theme-color" content="#ffffff">
+  <title>The math behind SFT — Hamza Mawaz Khan</title>
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="page">
+    <header><a class="name" href="../">Hamza Mawaz Khan</a></header>
+    <main id="main" class="post" tabindex="-1">
+      <a class="back-link" href="../">All posts</a>
+      <article aria-labelledby="post-title">
+<h1 id="post-title">The math behind SFT</h1>
+<p class="byline">Hamza Mawaz Khan · <time datetime="2026-12-09">December 9, 2026</time></p>
+<p>Supervised fine-tuning looks simple: give a model an input and a good answer, then train it to produce that answer. But what does “learn the answer” actually mean?</p>
+<p>For our conversation summarizer, the input <var>x</var> is the prompt and dialogue. The target summary is a sequence of tokens:</p>
+<div class="equation" role="group" aria-label="Target summary token sequence"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><mi>y</mi><mo>=</mo><mo>(</mo><msub><mi>y</mi><mn>1</mn></msub><mo>,</mo><msub><mi>y</mi><mn>2</mn></msub><mo>,</mo><mo>…</mo><mo>,</mo><msub><mi>y</mi><mi>T</mi></msub><mo>)</mo></mrow></math></div>
+<p>A token can be a word, part of a word or punctuation. The model predicts the summary one token at a time.</p>
+<h2>Predicting the next token</h2>
+<p>At each position, the model assigns a probability to every possible next token. The probability of the full summary is:</p>
+<div class="equation" role="group" aria-label="Summary probability as a product of next-token probabilities"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><msub><mi>p</mi><mi>θ</mi></msub><mo>(</mo><mi>y</mi><mo>|</mo><mi>x</mi><mo>)</mo><mo>=</mo><munderover><mo>∏</mo><mrow><mi>t</mi><mo>=</mo><mn>1</mn></mrow><mi>T</mi></munderover><msub><mi>p</mi><mi>θ</mi></msub><mo>(</mo><msub><mi>y</mi><mi>t</mi></msub><mo>|</mo><mi>x</mi><mo>,</mo><msub><mi>y</mi><mrow><mo>&lt;</mo><mi>t</mi></mrow></msub><mo>)</mo></mrow></math></div>
+<p>Here, <var>θ</var> represents the model’s parameters, and <var>y</var><sub>&lt;t</sub> is the summary prefix.</p>
+<p>During training, the model receives the <strong>correct prefix</strong>, even if its own prediction would have been wrong. This is called <em>teacher forcing</em>.</p>
+<h2>The loss: penalize unlikely correct tokens</h2>
+<p>SFT typically minimizes the average negative log probability of the target tokens:</p>
+<div class="equation" role="group" aria-label="SFT loss equation"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><msub><mi>ℒ</mi><mtext>SFT</mtext></msub><mo>=</mo><mo>−</mo><mfrac><mn>1</mn><mi>T</mi></mfrac><munderover><mo>∑</mo><mrow><mi>t</mi><mo>=</mo><mn>1</mn></mrow><mi>T</mi></munderover><mi>log</mi><msub><mi>p</mi><mi>θ</mi></msub><mo>(</mo><msub><mi>y</mi><mi>t</mi></msub><mo>|</mo><mi>x</mi><mo>,</mo><msub><mi>y</mi><mrow><mo>&lt;</mo><mi>t</mi></mrow></msub><mo>)</mo></mrow></math></div>
+<p>Suppose the correct next token identifies the speaker as “Alice.” Assigning it probability 0.8 gives a loss of about 0.22. Assigning it probability 0.1 gives a loss of about 2.30.</p>
+<p><strong>The less probability the model gives the correct token, the larger the penalty.</strong></p>
+<p>In our completion-only setup, we calculate this loss on the summary tokens. The conversation provides context, but predicting its tokens is not part of the objective.</p>
+<h2>How the model changes</h2>
+<p>The loss tells us how wrong the predictions were. Its gradient tells us how changing the parameters would affect that loss.</p>
+<p>A simplified gradient-descent update is:</p>
+<div class="equation" role="group" aria-label="Simplified gradient-descent update"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><msub><mi>θ</mi><mtext>new</mtext></msub><mo>=</mo><msub><mi>θ</mi><mtext>old</mtext></msub><mo>−</mo><mi>η</mi><msub><mo>∇</mo><mi>θ</mi></msub><mi>ℒ</mi></mrow></math></div>
+<p>The learning rate <var>η</var> controls the size of the update. Our optimizer, AdamW, adapts those updates using gradient history and also applies weight decay.</p>
+<p>We used LoRA, so the base model’s weights stayed frozen. For an adapted weight matrix:</p>
+<div class="equation" role="group" aria-label="LoRA weight update"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><msub><mi>W</mi><mtext>effective</mtext></msub><mo>=</mo><msub><mi>W</mi><mtext>frozen</mtext></msub><mo>+</mo><mfrac><mi>α</mi><mi>r</mi></mfrac><mi>B</mi><mi>A</mi></mrow></math></div>
+<p>Only the smaller matrices <var>A</var> and <var>B</var> were trained. The rank <var>r</var> limits the capacity of this weight update; it does not change the SFT objective.</p>
+<h2>Why lower loss can still mean a worse summary</h2>
+<p>Consider:</p>
+<blockquote><p>Alice requested a refund. Bob offered a replacement.</p></blockquote>
+<p>A generated summary might say:</p>
+<blockquote><p>Bob requested a refund.</p></blockquote>
+<p>That is a major factual error, but the training objective has no separate rule saying <strong>“getting the actor wrong matters more than getting the phrasing wrong.”</strong> It penalizes incorrect target-token probabilities, averaged across the summary.</p>
+<p>For an illustrative 100-token target, suppose 99 tokens each improve their loss by 0.01, while one crucial speaker token gets worse by 0.5:</p>
+<div class="equation" role="group" aria-label="Illustrative average loss change"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><mi>Δℒ</mi><mo>=</mo><mfrac><mrow><mn>99</mn><mo>(</mo><mo>−</mo><mn>0.01</mn><mo>)</mo><mo>+</mo><mn>0.5</mn></mrow><mn>100</mn></mfrac><mo>=</mo><mo>−</mo><mn>0.0049</mn></mrow></math></div>
+<p>Average loss improves despite worse prediction of that speaker token. This is an illustration, not a measurement from our experiment.</p>
+<p>There is another gap: at generation time, the model conditions on <strong>its own previous tokens</strong>. An early speaker mistake can shape the rest of the summary. Training loss, measured using correct prefixes, does not directly capture that entire failure.</p>
+<h2>What this taught me</h2>
+<p>SFT rewards making reference answers more probable. It does not directly optimize factual correctness, speaker attribution or useful coverage.</p>
+<p>That is why we measured both <strong>how much information survived</strong> and <strong>whether it stayed attached to the correct person</strong>. Loss tells us whether the model is learning the targets. Reading and evaluating its generated summaries tells us whether it is learning the behavior we actually want.</p>
+<h2>Code</h2>
+<p>See how we applied the loss, completion-only masking and LoRA in our <a class="source-link" href="https://github.com/HamzaMawazKhan/dialogue-sft-experiments/blob/main/sft_lab/training.py">training implementation</a>.</p>
+      </article>
+    </main>
+    <footer>
+      <nav aria-label="Contact and profiles">
+        <a href="https://github.com/HamzaMawazKhan">GitHub</a>
+        <a href="https://www.linkedin.com/in/hamzamawazkhan/">LinkedIn</a>
+        <a href="mailto:hamzamawazk@gmail.com">Email</a>
+      </nav>
+    </footer>
+  </div>
+</body>
+</html>
