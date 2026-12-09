@@ -70,7 +70,7 @@
         <p>For me, tuning means balancing how quickly the model changes, how much capacity it has, and how much varied data it sees. In this setup, smaller updates and adapters were more forgiving, though some differences at the best checkpoint were small. Validation loss and the generated summaries showed whether those changes were useful.</p>
         <aside class="method-note" aria-label="Scope of the results"><p>Single-seed experiments; findings apply to this setup. Generation was capped at 100 new tokens: 23 original 0.5B outputs hit that limit, versus none after fine-tuning.</p></aside>
         <h2>Code</h2>
-        <p><a class="source-link" href="https://github.com/HamzaMawazKhan/dialogue-sft-experiments/blob/main/docs/hyperparameters.md">View the notebook, training code and evaluation scripts on GitHub</a>. The repository includes the recorded results needed to regenerate the comparison graphs.</p>
+        <p>Code for this experiment: <a class="source-link" href="https://github.com/HamzaMawazKhan/dialogue-sft-experiments/blob/main/learn_sft_refactored.ipynb">the hyperparameter experiment notebook</a>, <a class="source-link" href="https://github.com/HamzaMawazKhan/dialogue-sft-experiments/blob/main/sft_lab/training.py">250-update training</a>, <a class="source-link" href="https://github.com/HamzaMawazKhan/dialogue-sft-experiments/blob/main/sft_lab/evaluation.py">ROUGE evaluation</a>, and <a class="source-link" href="https://github.com/HamzaMawazKhan/dialogue-sft-experiments/blob/main/sft_lab/plots.py">the comparison graphs</a>. See the <a class="source-link" href="https://github.com/HamzaMawazKhan/dialogue-sft-experiments/blob/main/docs/hyperparameters.md">setup and run instructions</a>.</p>
       </article>
     </main>
     <footer>
