@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Lessons from evaluating dialogue summarizers: metric blind spots, speaker attribution, coverage, source-grounded reviews and fresh test sets.">
+  <meta name="description" content="How I evaluated two conversation summarizers, found a coverage–attribution trade-off, and used real errors to build more useful evals.">
   <meta name="theme-color" content="#ffffff">
   <title>What I learned about building evals — Hamza Mawaz Khan</title>
   <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -18,52 +18,46 @@
       <article aria-labelledby="post-title">
 <h1 id="post-title">What I learned about building evals</h1>
 <p class="byline">Hamza Mawaz Khan</p>
-<p>My biggest lesson was that <strong>building an eval starts with a question about what “good” means—not with choosing a metric.</strong></p>
-<p>I wanted a model to summarize conversations. Initially, I measured whether it learned the reference summaries and produced similar text. But reading its outputs exposed a more specific requirement: <strong>could it preserve a fact without changing who said or did it?</strong></p>
-<p>That changed how I evaluated the model.</p>
-<h2>What does each metric actually tell me?</h2>
-<p>Validation loss asks: <em>How much probability does the model assign to the reference tokens, given the correct preceding tokens?</em></p>
-<p>ROUGE asks: <em>How much does the generated summary overlap with the reference?</em></p>
-<p>Neither directly asks: <em>Did the right person request the refund?</em></p>
-<p>For example:</p>
-<blockquote><p>Alice requested a refund. Bob offered a replacement.</p></blockquote>
-<p>A summary saying “Bob requested a refund” retains familiar words and a plausible sentence structure. Yet it changes the meaning.</p>
-<p>The lesson is to <strong>describe what a metric measures—and what it leaves unanswered</strong>. A convenient score becomes dangerous when I interpret it as evidence for a broader claim.</p>
-<h2>Can one improvement hide another failure?</h2>
-<p>My curated-target model captured more information, but made more attribution mistakes:</p>
-<div class="table-scroll"><table><caption>Selected checkpoints on the reused validation set</caption><thead><tr><th scope="col">Measure</th><th scope="col">Original targets</th><th scope="col">Curated targets</th></tr></thead><tbody><tr><th scope="row">Key-fact coverage</th><td>47.5%</td><td>60.2%</td></tr><tr><th scope="row">Summaries with speaker errors</th><td>20/100</td><td>32/100</td></tr></tbody></table></div>
-<p>These results came from the validation set used for checkpoint selection, so they describe that comparison rather than an independent estimate of generalization.</p>
-<p>Looking only at coverage, I might have called the curated model better. Looking only at errors, I would have missed that it retained more useful information.</p>
-<p>This raises a practical question: <strong>what trade-offs are acceptable for your application?</strong> A meeting summary that omits a minor detail may be usable. One that assigns a commitment to the wrong colleague may not be.</p>
-<p>Keep the component measures visible, even if you combine them into a selection score.</p>
-<h2>What should the evaluator treat as the source of truth?</h2>
-<p>I needed to check generated summaries against the <strong>original conversation</strong>, not merely the reference summary.</p>
-<p>A reference can omit a valid fact. It can also contain an error. Matching it does not automatically establish correctness.</p>
-<p>My review used source-grounded speaker maps and essential facts. Coverage gave full credit for a preserved fact, half credit for partial preservation, and no credit for omission:</p>
-<div class="equation" role="group" aria-label="Coverage equals fully preserved facts plus half of partially preserved facts, divided by essential facts"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow><mi>C</mi><mo>=</mo><mfrac><mrow><mi>F</mi><mo>+</mo><mn>0.5</mn><mi>P</mi></mrow><mi>E</mi></mfrac></mrow></math></div>
-<p>Here, <var>F</var> counts fully preserved facts, <var>P</var> partially preserved facts, and <var>E</var> essential facts.</p>
-<p>But the formula does not remove judgment. <strong>What makes a fact essential? When is a paraphrase partial rather than complete?</strong> Those decisions need written examples and consistent annotation rules.</p>
-<p>The annotations themselves also need review. An evaluator’s mistake can otherwise become a misleading model score.</p>
-<h2>Am I counting mistakes fairly?</h2>
-<p>I reported the number of summaries containing speaker errors. That answers a useful question:</p>
-<blockquote><p>How often would a reader encounter a summary with at least one attribution mistake?</p></blockquote>
-<p>It does not tell me how many mistakes each summary contains, or how many opportunities it had to make one.</p>
-<p>A longer summary may contain more correctly attributed facts and more incorrect ones. A very short summary may avoid errors by saying almost nothing.</p>
-<p>For someone extending this eval, I would keep my summary-level measure and add <strong>claim-level attribution accuracy</strong>, alongside coverage and output length. I did not establish that fuller summaries <em>caused</em> the increase in errors; those extra measures would help investigate the relationship.</p>
-<h2>Why inspect individual examples after calculating scores?</h2>
-<p>Scores tell me where to investigate. Examples help explain what happened.</p>
-<p>In my outputs, the curated model sometimes corrected the speaker attached to a concern while introducing an unsupported agreement. Elsewhere, it preserved a compensation request but assigned it to the company instead of the complainant.</p>
-<p>Those are different failures. Grouping everything under “incorrect” would make it harder to decide what to change.</p>
-<p>Useful error categories included:</p>
-<ul><li><strong>Wrong actor:</strong> a valid action assigned to the wrong person.</li><li><strong>Unsupported claim:</strong> an event or agreement absent from the conversation.</li><li><strong>Missing fact:</strong> important information omitted.</li><li><strong>Changed certainty or outcome:</strong> a suggestion presented as a decision, or an intention as a completed action.</li></ul>
-<p>The question after each example should be: <strong>what would the model have needed to preserve or avoid for this answer to be acceptable?</strong></p>
-<h2>How do I stop the eval from becoming another training target?</h2>
-<p>I used validation results to choose checkpoints and guide subsequent changes. That makes validation useful—but increasingly familiar.</p>
-<p>Even without training directly on those conversations, repeated decisions can adapt the experiment to their particular cases.</p>
-<p>That is why the final question must be asked on fresh data:</p>
-<blockquote><p>After freezing the model, checkpoint and evaluation rules, does the improvement still hold?</p></blockquote>
-<p>My reused validation comparison cannot settle that. A separate test set is needed, and one training seed cannot tell me how stable the result is across runs.</p>
-<p>What I learned is that an eval is a <strong>structured argument for why a model is useful</strong>. Its metrics, source annotations, error categories and held-out examples should all support that argument. If a score improves but the model becomes less trustworthy, the eval needs to make that visible—not average it away.</p>
+<p>I trained a conversation summarizer to preserve more information. It did: key-fact coverage increased from <strong>47.5% to 60.2%</strong>. But it also assigned facts to the wrong person more often: <strong>32 out of 100 summaries had speaker errors, compared with 20 before</strong>.</p>
+<p>That result changed how I thought about evaluation. A summary can contain more of the conversation and still be less trustworthy. To understand whether a change helped, I needed to measure both what the model remembered and whether it remembered it correctly.</p>
+<h2>What I changed in the experiment</h2>
+<p>I compared two versions of the same Qwen2.5-1.5B model, fine-tuned on the same 200 conversations. One learned from the original reference summaries. The other learned from fuller, curated summaries checked against the conversations for speakers, facts and outcomes.</p>
+<p>Both used the same training settings: LoRA rank 16, a learning rate of 0.00005 and 50 updates. Each conversation also had a version with its speaker labels swapped consistently in the dialogue and summary, giving each model 400 training rows. The intended difference was the summaries used for training.</p>
+<p>The question was straightforward: <strong>would teaching the model to preserve more source details produce more useful summaries without increasing factual mistakes?</strong></p>
+<h2>Why the usual scores were not enough</h2>
+<p>Validation loss measures how well the model predicts reference tokens when given the correct preceding text. ROUGE measures word or sequence overlap between a generated summary and a reference. Both are useful, but neither directly checks who performed an action.</p>
+<p>Imagine a conversation saying, “Alice requested a refund. Bob offered a replacement.” A summary saying “Bob requested a refund” uses the right topic and familiar words, but changes the meaning. This is an illustrative example of the failure I wanted my eval to catch.</p>
+<p>I therefore treated loss and ROUGE as partial signals. To assess factual reliability, I needed to compare the generated summary with the original conversation.</p>
+<h2>How I checked the summaries</h2>
+<p>For each evaluation conversation, the review used a map of the speakers and a list of essential facts grounded in the dialogue. The annotations and output judgments were AI-reviewed, so they remain a source of uncertainty rather than unquestionable ground truth.</p>
+<p>I kept two questions separate:</p>
+<ul><li><strong>Coverage:</strong> how much of the important information appeared in the summary?</li><li><strong>Attribution:</strong> did the summary attach an action, statement or concern to the wrong person?</li></ul>
+<p>Coverage gave one point for a fully preserved fact, half a point for a partially preserved fact and zero for an omitted fact, divided by the number of essential facts. For example, preserving two facts fully and one partially out of four gives 2.5 ÷ 4 = 62.5%. The reported coverage is the average across conversations.</p>
+<p>Speaker errors were counted differently: a summary counted as an error case if it contained an attribution mistake. So “20 out of 100” means 20 affected summaries, not necessarily 20 individual mistakes. Other factual errors were recorded separately.</p>
+<p>I saved a checkpoint—a snapshot of the model—every five training updates. I screened all ten checkpoints per model on 25 validation conversations, then compared three finalists per model on 100 validation conversations, including those first 25.</p>
+<p>To select a checkpoint, I averaged coverage after giving a summary zero selection credit if it had a speaker error, uncertain attribution or a format failure. That favored useful detail with correct attribution, though it did not penalize every other factual error. This selected update 25 for the original-target model and update 15 for the curated-target model.</p>
+<h2>Finding 1: more information did not mean more reliable information</h2>
+<figure><a href="../assets/sft-curation/curation-comparison.png" aria-label="Enlarge coverage and speaker-error comparison"><img src="../assets/sft-curation/curation-comparison.png" width="1800" height="936" alt="On 100 validation conversations, coverage increased from 47.5 to 60.2 percent with curated targets, while summaries containing speaker errors increased from 20 to 32." decoding="async"></a><figcaption>Selected checkpoints on the same 100-conversation validation set. Higher coverage is better; fewer summaries with speaker errors is better. Select to enlarge.</figcaption></figure>
+<p>The curated model gained <strong>12.7 percentage points of coverage</strong>, but produced <strong>12 more summaries with speaker errors</strong>. Looking only at coverage would have hidden a serious regression.</p>
+<p>That is why I would keep both measures visible in an eval. A model can avoid mistakes by saying very little; it can also mention many facts while assigning them incorrectly. Neither behavior is enough for a useful summarizer.</p>
+<h2>Finding 2: reading the errors explained what the scores could not</h2>
+<p>In one real conversation, John complained that a recorder had damaged his tapes. He said:</p>
+<blockquote><p>“I demand compensation for the lost tapes as well.”</p></blockquote>
+<p>The original-target model correctly described John as the complainant. The curated model included this sentence:</p>
+<blockquote><p>“The company promises repairs but demands compensation for lost tapes.”</p></blockquote>
+<p>The compensation detail survived, but the model moved the demand from John to the company. A check for whether “compensation” appeared would miss the problem. The eval needed to check the relationship: <strong>who demanded what?</strong></p>
+<p>Another conversation showed why one corrected error is not enough. Person1 worried that a fish tank might be expensive. The original-target model assigned that concern to Person2. The curated model fixed the speaker, but wrote:</p>
+<blockquote><p>“#Person1# is concerned about cost but agrees to shop with #Person2#.”</p></blockquote>
+<p>The conversation contained a suggestion to shop together, not an explicit agreement. The model corrected attribution while introducing an unsupported outcome.</p>
+<p>These examples led me to separate wrong actors, unsupported claims, missing facts and changes in certainty or outcome. Each category points toward a different problem to investigate.</p>
+<h2>Finding 3: the eval also needs to explain its limits</h2>
+<p>The results show a coverage–attribution trade-off in this comparison. They do not prove that longer summaries caused the extra mistakes: target length, wording and content changed together.</p>
+<p>They also come from validation data used to select checkpoints and guide experiments. That is useful for development, but it can make the selected results look better than they would on unfamiliar conversations. A fresh test set, evaluated after fixing the model and scoring rules, is needed to assess generalization. This was also a single-seed experiment.</p>
+<p>A useful next measurement would be accuracy per attributed claim, alongside summary-level errors, coverage and output length. That would help distinguish “more mistakes because the model says more” from “a greater chance of being wrong on each claim.” I have not established that distinction here.</p>
+<h2>How I would build an eval from these lessons</h2>
+<p>I would start by writing down what a user needs to trust. For a conversation summary, that includes the important facts, who they belong to, and whether an action was suggested, agreed to or completed.</p>
+<p>Then I would build source-checked examples and explicit scoring rules, keep coverage and factual errors separate, and inspect actual outputs whenever a score changes. Before comparing models, I would decide what counts as an acceptable trade-off—for example, improved coverage without an increase in speaker errors.</p>
+<p>The main lesson is practical: <strong>an eval should make it difficult to mistake a partial improvement for a better model.</strong> In this experiment, measuring attribution alongside coverage exposed exactly that risk.</p>
 <h2>Code</h2>
 <p>Explore the <a class="source-link" href="https://github.com/HamzaMawazKhan/dialogue-sft-experiments/blob/main/review_actor_outputs.py">output review code</a>, <a class="source-link" href="https://github.com/HamzaMawazKhan/dialogue-sft-experiments/blob/main/select_actor_checkpoints.py">checkpoint selection</a> and <a class="source-link" href="https://github.com/HamzaMawazKhan/dialogue-sft-experiments/blob/main/evidence/selected-judgments.json">recorded judgments</a>. The <a class="source-link" href="https://github.com/HamzaMawazKhan/dialogue-sft-experiments/blob/main/docs/curation.md">experiment guide</a> explains the evaluation setup and replay limitations.</p>
       </article>
