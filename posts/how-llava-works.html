@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="How LLaVA-1.5 turns image patches into language model inputs, learns from visual instructions and generates answers.">
+  <meta name="theme-color" content="#ffffff">
+  <title>How LLaVA works: from pixels to language — Hamza Mawaz Khan</title>
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="page">
+    <header><a class="name" href="../">Hamza Mawaz Khan</a></header>
+    <main id="main" class="post" tabindex="-1">
+      <a class="back-link" href="../">All posts</a>
+      <article class="vision" aria-labelledby="post-title">
+<h1 id="post-title">How LLaVA works: from pixels to language</h1>
+<p class="byline">Hamza Mawaz Khan</p>
+<p>How does a language model, originally trained to predict the next word, become capable of looking at an image and describing it?</p>
+<p>Consider an image of a dog sitting on a red sofa. I ask the model,</p>
+<blockquote>
+<p>What is the dog doing, and where is it sitting?</p>
+</blockquote>
+<p>The model responds,</p>
+<blockquote>
+<p>The dog is resting on a red sofa.</p>
+</blockquote>
+<p>Somehow, an array of pixel values has been transformed into a coherent English sentence. Where does the visual understanding come from? How does the model learn to associate a particular collection of pixels with the word “dog”?</p>
+<p>To understand this, I looked at <strong>LLaVA (Large Language and Vision Assistant)</strong>, an architecture that connects a pretrained vision encoder with a pretrained language model.</p>
+<p>I’ll focus on LLaVA-1.5-7B. Its architecture provides a useful foundation for understanding vision-language models.</p>
+<h2 id="the-architecture">1. The architecture</h2>
+<p>LLaVA consists of three main components.</p>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>Component</th>
+<th>Model</th>
+<th>Responsibility</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Vision encoder</td>
+<td>CLIP ViT-L/14</td>
+<td>Extract visual features from an image</td>
+</tr>
+<tr>
+<td>Multimodal projector</td>
+<td>Two-layer MLP</td>
+<td>Transform visual features into representations compatible with the language model</td>
+</tr>
+<tr>
+<td>Language model</td>
+<td>Vicuna-7B</td>
+<td>Interpret the image and instruction, then generate a response</td>
+</tr>
+</tbody>
+</table></div>
+<div class="flow" role="img" aria-label="The image passes through CLIP and the projector. The question passes through the tokenizer and embedding layer. Vicuna processes the combined embeddings and generates the description.">
+<div>
+<strong>Input image</strong><span>CLIP vision encoder</span><span>Visual features</span><span>Multimodal projector</span>
+</div>
+<div>
+<strong>User question</strong><span>Text tokenizer</span><span>Text embeddings</span>
+</div>
+<div>
+<strong>Combined embeddings</strong><span>Vicuna-7B</span><span>Generated description</span>
+</div>
+</div>
+<p>The <a class="source-link" href="https://arxiv.org/abs/2304.08485">original LLaVA architecture</a> used a linear projection layer. <a class="source-link" href="https://arxiv.org/abs/2310.03744">LLaVA-1.5</a> introduced a two-layer multilayer perceptron (MLP) connector and a higher-resolution vision encoder, alongside changes to the training data.</p>
+<h2 id="how-does-llava-see-an-image">2. How does LLaVA see an image?</h2>
+<p>An image is a collection of numbers representing pixel intensities. For LLaVA-1.5, the vision encoder receives an image processed to a resolution of 336 × 336 pixels with three color channels.</p>
+<div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>X</mi><mo>∈</mo><msup><mi>ℝ</mi><mrow><mn>336</mn><mo>×</mo><mn>336</mn><mo>×</mo><mn>3</mn></mrow></msup></mrow><annotation encoding="application/x-tex">X \in \mathbb{R}^{336\times336\times3}</annotation></semantics></math></div>
+<p>That gives us 338,688 individual numerical values. Processing every pixel as an independent transformer token would be computationally expensive. The Vision Transformer addresses this by dividing the image into smaller patches.</p>
+<h3 id="breaking-the-image-into-patches">Breaking the image into patches</h3>
+<p>CLIP ViT-L/14 uses patches of size 14 × 14 pixels. Each side fits 336 ÷ 14 = 24 patches, giving a total of</p>
+<div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>24</mn><mo>×</mo><mn>24</mn><mo>=</mo><mn>576</mn><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> patches</mtext></mrow><mi>.</mi></mrow><annotation encoding="application/x-tex">24\times24=576\text{ patches}.</annotation></semantics></math></div>
+<p>Imagine placing a 24 × 24 grid over the image of the dog. Here’s a simplified view of what different areas might contain.</p>
+<pre><code> Wall   Wall   Wall   Wall   Wall
+ Wall   Ear    Head   Ear    Wall
+ Sofa   Body   Body   Body   Sofa
+ Sofa   Sofa   Paws   Sofa   Sofa</code></pre>
+<p>The model receives numerical patches without those semantic labels. Each patch contains <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>14</mn><mo>×</mo><mn>14</mn><mo>×</mo><mn>3</mn><mo>=</mo><mn>588</mn></mrow><annotation encoding="application/x-tex">14\times14\times3=588</annotation></semantics></math> values, which are projected into a 1,024-dimensional embedding.</p>
+<p>After patch embedding, the image has 576 patch representations, each containing 1,024 features. CLIP also uses a classification token internally.</p>
+<h3 id="how-do-patches-become-meaningful">How do patches become meaningful?</h3>
+<p>A patch containing part of a dog’s ear might be difficult to identify independently. Surrounding patches provide additional context.</p>
+<p>The Vision Transformer uses self-attention to allow patches to exchange information.</p>
+<div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mi>Attention</mi><mo>&#8289;</mo></mrow><mo stretchy="false" form="prefix">(</mo><mi>Q</mi><mo>,</mo><mi>K</mi><mo>,</mo><mi>V</mi><mo stretchy="false" form="postfix">)</mo><mo>=</mo><mrow><mi>softmax</mi><mo>&#8289;</mo></mrow><mrow><mo stretchy="true" form="prefix">(</mo><mfrac><mrow><mi>Q</mi><msup><mi>K</mi><mi>⊤</mi></msup></mrow><msqrt><msub><mi>d</mi><mi>k</mi></msub></msqrt></mfrac><mo stretchy="true" form="postfix">)</mo></mrow><mi>V</mi></mrow><annotation encoding="application/x-tex">\operatorname{Attention}(Q,K,V)=\operatorname{softmax}\left(\frac{QK^\top}{\sqrt{d_k}}\right)V</annotation></semantics></math></div>
+<p>Each patch produces three representations.</p>
+<ul>
+<li>The <strong>query</strong> describes what information the patch is looking for.</li>
+<li>The <strong>key</strong> helps determine how relevant another patch might be.</li>
+<li>The <strong>value</strong> contains the information that can be incorporated.</li>
+</ul>
+<p>The query and key produce a similarity score. Dividing by the square root of the key dimension <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>d</mi><mi>k</mi></msub><annotation encoding="application/x-tex">d_k</annotation></semantics></math> keeps the scores from growing too large. Softmax converts them into weights for averaging the values.</p>
+<p>A patch containing an ear can incorporate information from patches containing the eyes, nose and surrounding body. Across multiple transformer layers, the representations become increasingly contextual.</p>
+<p>LLaVA-1.5 extracts patch features from the penultimate layer of CLIP and excludes the classification token. The resulting visual representation is</p>
+<div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>Z</mi><mi>v</mi></msub><mo>∈</mo><msup><mi>ℝ</mi><mrow><mn>576</mn><mo>×</mo><mn>1024</mn></mrow></msup><mi>.</mi></mrow><annotation encoding="application/x-tex">Z_v\in\mathbb{R}^{576\times1024}.</annotation></semantics></math></div>
+<p>These 576 vectors carry information about the image, including contextual information from other patches.</p>
+<p><a class="source-link" href="https://huggingface.co/openai/clip-vit-large-patch14-336/blob/main/config.json">CLIP vision configuration</a> · <a class="source-link" href="https://huggingface.co/liuhaotian/llava-v1.5-7b/blob/main/config.json">LLaVA-1.5 model configuration</a></p>
+<h2 id="where-did-the-visual-understanding-come-from">3. Where did the visual understanding come from?</h2>
+<p>Before LLaVA was trained, CLIP had already learned from a large collection of image-text pairs. Consider three training examples.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Image</th>
+<th>Associated text</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Image A</td>
+<td>A dog sitting on a sofa</td>
+</tr>
+<tr>
+<td>Image B</td>
+<td>A car parked on a street</td>
+</tr>
+<tr>
+<td>Image C</td>
+<td>A person riding a bicycle</td>
+</tr>
+</tbody>
+</table></div>
+<p>CLIP contains an image encoder and a text encoder. During its original training, it learns to bring matching image and text representations closer together while separating mismatched pairs.</p>
+<p>An illustrative similarity matrix might look like this.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Image</th>
+<th style="text-align: right;">Dog caption</th>
+<th style="text-align: right;">Car caption</th>
+<th style="text-align: right;">Bicycle caption</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Dog</td>
+<td style="text-align: right;"><strong>0.92</strong></td>
+<td style="text-align: right;">0.14</td>
+<td style="text-align: right;">0.08</td>
+</tr>
+<tr>
+<td>Car</td>
+<td style="text-align: right;">0.11</td>
+<td style="text-align: right;"><strong>0.89</strong></td>
+<td style="text-align: right;">0.17</td>
+</tr>
+<tr>
+<td>Bicycle</td>
+<td style="text-align: right;">0.09</td>
+<td style="text-align: right;">0.21</td>
+<td style="text-align: right;"><strong>0.94</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>Training encourages higher similarity along the diagonal. LLaVA reuses CLIP’s vision encoder and learns how to make its features useful to the language model. <a class="source-link" href="https://arxiv.org/abs/2103.00020">CLIP paper</a></p>
+<h2 id="the-multimodal-projector">4. The multimodal projector</h2>
+<p>CLIP produces 1,024-dimensional visual features, while Vicuna-7B expects 4,096-dimensional input embeddings. Even if the dimensions were identical, the two models would have learned different ways of representing information.</p>
+<p>The multimodal projector learns a transformation between these representations.</p>
+<h3 id="the-original-llava-approach">The original LLaVA approach</h3>
+<p>The original architecture used a linear transformation. Writing patch vectors as rows and including a bias gives</p>
+<div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>H</mi><mi>v</mi></msub><mo>=</mo><msub><mi>Z</mi><mi>v</mi></msub><mi>W</mi><mo>+</mo><mi>b</mi><mi>.</mi></mrow><annotation encoding="application/x-tex">H_v=Z_vW+b.</annotation></semantics></math></div>
+<p>For the dimensions in this example, <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>W</mi><mo>∈</mo><msup><mi>ℝ</mi><mrow><mn>1024</mn><mo>×</mo><mn>4096</mn></mrow></msup></mrow><annotation encoding="application/x-tex">W\in\mathbb{R}^{1024\times4096}</annotation></semantics></math>. The transformation produces <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>H</mi><mi>v</mi></msub><mo>∈</mo><msup><mi>ℝ</mi><mrow><mn>576</mn><mo>×</mo><mn>4096</mn></mrow></msup></mrow><annotation encoding="application/x-tex">H_v\in\mathbb{R}^{576\times4096}</annotation></semantics></math>.</p>
+<h3 id="the-llava-1.5-approach">The LLaVA-1.5 approach</h3>
+<p>LLaVA-1.5 uses two linear layers separated by a GELU activation function.</p>
+<div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>H</mi><mi>v</mi></msub><mo>=</mo><mrow><mi>GELU</mi><mo>&#8289;</mo></mrow><mo stretchy="false" form="prefix">(</mo><msub><mi>Z</mi><mi>v</mi></msub><msub><mi>W</mi><mn>1</mn></msub><mo>+</mo><msub><mi>b</mi><mn>1</mn></msub><mo stretchy="false" form="postfix">)</mo><msub><mi>W</mi><mn>2</mn></msub><mo>+</mo><msub><mi>b</mi><mn>2</mn></msub></mrow><annotation encoding="application/x-tex">H_v=\operatorname{GELU}(Z_vW_1+b_1)W_2+b_2</annotation></semantics></math></div>
+<p>The first layer changes the width of each vector. The second operates at the language model’s embedding width.</p>
+<div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>W</mi><mn>1</mn></msub><mo>∈</mo><msup><mi>ℝ</mi><mrow><mn>1024</mn><mo>×</mo><mn>4096</mn></mrow></msup></mrow><annotation encoding="application/x-tex">W_1\in\mathbb{R}^{1024\times4096}</annotation></semantics></math></div>
+<div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>W</mi><mn>2</mn></msub><mo>∈</mo><msup><mi>ℝ</mi><mrow><mn>4096</mn><mo>×</mo><mn>4096</mn></mrow></msup></mrow><annotation encoding="application/x-tex">W_2\in\mathbb{R}^{4096\times4096}</annotation></semantics></math></div>
+<p>In PyTorch, the projector is conceptually simple.</p>
+<pre class="python"><code>import torch.nn as nn
+
+projector = nn.Sequential(
+    nn.Linear(1024, 4096),
+    nn.GELU(),
+    nn.Linear(4096, 4096),
+)</code></pre>
+<p>The same network processes each of the 576 vectors.</p>
+<pre><code>576 × 1024
+     ↓  Linear layer
+576 × 4096
+     ↓  GELU
+576 × 4096
+     ↓  Linear layer
+576 × 4096</code></pre>
+<p>This projector contains approximately 21 million parameters. That is relatively small compared with a seven-billion-parameter language model, yet it plays a critical role in determining how visual information enters the language model.</p>
+<p>The projector produces continuous embeddings that the language model learns to interpret. There’s no intermediate list of words such as “dog,” “red” and “sofa.” <a class="source-link" href="https://github.com/haotian-liu/LLaVA/blob/main/llava/model/multimodal_projector/builder.py">Official projector implementation</a></p>
+<h2 id="how-are-image-and-text-combined">5. How are image and text combined?</h2>
+<p>Suppose I provide the following prompt.</p>
+<pre><code>USER: &lt;image&gt;
+What is the dog sitting on?
+ASSISTANT:</code></pre>
+<p>The text tokenizer converts the textual portion into token IDs. The language model’s embedding layer converts those IDs into vectors of size 4,096. The image placeholder is replaced by the 576 projected visual embeddings.</p>
+<p>Using simplified text tokens, the combined sequence looks like this.</p>
+<pre><code>[USER]
+[Visual embedding 1]
+[Visual embedding 2]
+...
+[Visual embedding 576]
+[What] [is] [the] [dog]
+[sitting] [on] [?]
+[ASSISTANT]</code></pre>
+<p>If the textual input contains 20 embeddings, excluding the image placeholder, the combined sequence contains <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>576</mn><mo>+</mo><mn>20</mn><mo>=</mo><mn>596</mn></mrow><annotation encoding="application/x-tex">576+20=596</annotation></semantics></math> embeddings, each of dimension 4,096.</p>
+<div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>H</mi><mtext mathvariant="normal">input</mtext></msub><mo>∈</mo><msup><mi>ℝ</mi><mrow><mn>596</mn><mo>×</mo><mn>4096</mn></mrow></msup></mrow><annotation encoding="application/x-tex">H_{\text{input}}\in\mathbb{R}^{596\times4096}</annotation></semantics></math></div>
+<p><strong>The language model processes visual and textual information within the same transformer sequence.</strong> The visual embeddings occupy positions in the context window, just as text embeddings do. The projector supplies them directly, so they have no corresponding vocabulary IDs.</p>
+<p><a class="source-link" href="https://github.com/haotian-liu/LLaVA/blob/main/llava/model/llava_arch.py">Official multimodal input implementation</a></p>
+<h2 id="how-does-the-language-model-generate-an-answer">6. How does the language model generate an answer?</h2>
+<p>Vicuna is a decoder-only transformer. It generates responses one token at a time using causal self-attention. When predicting the next answer token, it can attend to the preceding image embeddings, question and previously generated answer tokens.</p>
+<p>Suppose the response so far is</p>
+<blockquote>
+<p>The dog is sitting on a</p>
+</blockquote>
+<p>The model produces a score, or logit, for each candidate in its vocabulary. Softmax converts those scores into probabilities.</p>
+<div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>P</mi><mo stretchy="false" form="prefix">(</mo><msub><mi>y</mi><mi>t</mi></msub><mo>=</mo><mi>i</mi><mo stretchy="false" form="postfix">)</mo><mo>=</mo><mfrac><msup><mi>e</mi><msub><mi>z</mi><mi>i</mi></msub></msup><mrow><munder><mo>∑</mo><mi>j</mi></munder><msup><mi>e</mi><msub><mi>z</mi><mi>j</mi></msub></msup></mrow></mfrac></mrow><annotation encoding="application/x-tex">P(y_t=i)=\frac{e^{z_i}}{\sum_j e^{z_j}}</annotation></semantics></math></div>
+<p>An illustrative distribution might look like this.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Candidate token</th>
+<th style="text-align: right;">Probability</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>red</td>
+<td style="text-align: right;">0.58</td>
+</tr>
+<tr>
+<td>brown</td>
+<td style="text-align: right;">0.19</td>
+</tr>
+<tr>
+<td>comfortable</td>
+<td style="text-align: right;">0.13</td>
+</tr>
+<tr>
+<td>wooden</td>
+<td style="text-align: right;">0.04</td>
+</tr>
+<tr>
+<td>Other tokens</td>
+<td style="text-align: right;">0.06</td>
+</tr>
+</tbody>
+</table></div>
+<p>Suppose the decoder selects “red.” The model then predicts another token conditioned on the updated sequence.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Candidate token</th>
+<th style="text-align: right;">Probability</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>sofa</td>
+<td style="text-align: right;">0.72</td>
+</tr>
+<tr>
+<td>chair</td>
+<td style="text-align: right;">0.15</td>
+</tr>
+<tr>
+<td>blanket</td>
+<td style="text-align: right;">0.08</td>
+</tr>
+<tr>
+<td>Other tokens</td>
+<td style="text-align: right;">0.05</td>
+</tr>
+</tbody>
+</table></div>
+<p>The generated response becomes</p>
+<blockquote>
+<p>The dog is sitting on a red sofa.</p>
+</blockquote>
+<p>The generation objective will look familiar to anyone who has worked with <a class="source-link" href="the-math-behind-sft.html">supervised fine-tuning</a>.</p>
+<div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>P</mi><mi>θ</mi></msub><mo stretchy="false" form="prefix">(</mo><mi>Y</mi><mo>∣</mo><msub><mi>X</mi><mi>v</mi></msub><mo>,</mo><msub><mi>X</mi><mi>q</mi></msub><mo stretchy="false" form="postfix">)</mo><mo>=</mo><munderover><mo>∏</mo><mrow><mi>t</mi><mo>=</mo><mn>1</mn></mrow><mi>T</mi></munderover><msub><mi>P</mi><mi>θ</mi></msub><mo stretchy="false" form="prefix">(</mo><msub><mi>y</mi><mi>t</mi></msub><mo>∣</mo><msub><mi>X</mi><mi>v</mi></msub><mo>,</mo><msub><mi>X</mi><mi>q</mi></msub><mo>,</mo><msub><mi>y</mi><mrow><mo>&lt;</mo><mi>t</mi></mrow></msub><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">P_\theta(Y\mid X_v,X_q)=\prod_{t=1}^{T}P_\theta(y_t\mid X_v,X_q,y_{&lt;t})</annotation></semantics></math></div>
+<p>The context now includes the image <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>X</mi><mi>v</mi></msub><annotation encoding="application/x-tex">X_v</annotation></semantics></math> alongside the textual instruction <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>X</mi><mi>q</mi></msub><annotation encoding="application/x-tex">X_q</annotation></semantics></math> and the answer so far.</p>
+<h2 id="how-is-llava-trained">7. How is LLaVA trained?</h2>
+<p>Connecting two pretrained models does not automatically make them work together. The projector has to learn how to communicate visual information in a form the language model can use.</p>
+<p>LLaVA-1.5 uses two main training stages.</p>
+<h3 id="stage-1-feature-alignment">Stage 1 — Feature alignment</h3>
+<p>The first stage uses approximately 558,000 image-text pairs. A training example could contain an image of a dog alongside the caption</p>
+<blockquote>
+<p>A dog is resting on a red sofa.</p>
+</blockquote>
+<p>The model learns to generate the caption from the image and instruction. During this stage, only the projector is trained.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Training status</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CLIP vision encoder</td>
+<td>Frozen</td>
+</tr>
+<tr>
+<td>Multimodal projector</td>
+<td>Trainable</td>
+</tr>
+<tr>
+<td>Language model</td>
+<td>Frozen</td>
+</tr>
+</tbody>
+</table></div>
+<p>The language model already understands textual concepts such as dogs and sofas. The projector learns to transform visual features into embeddings that help the frozen language model generate appropriate descriptions.</p>
+<p>Although the language model is frozen, gradients still propagate through its operations to update the projector.</p>
+<h3 id="stage-2-visual-instruction-tuning">Stage 2 — Visual instruction tuning</h3>
+<p>The second stage uses approximately 665,000 instruction examples in the standard LLaVA-1.5 recipe. These include conversations, visual question answering and other instruction-following tasks. Here are illustrative examples for the same photograph.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Instruction</th>
+<th>Expected response</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>What animal is visible?</td>
+<td>A dog.</td>
+</tr>
+<tr>
+<td>What color is the sofa?</td>
+<td>Red.</td>
+</tr>
+<tr>
+<td>Describe the image.</td>
+<td>A dog is resting on a red sofa.</td>
+</tr>
+<tr>
+<td>Is there a cat in the image?</td>
+<td>No.</td>
+</tr>
+</tbody>
+</table></div>
+<p>During standard full instruction tuning, the language model and projector adapt together.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Training status</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CLIP vision encoder</td>
+<td>Frozen</td>
+</tr>
+<tr>
+<td>Multimodal projector</td>
+<td>Trainable</td>
+</tr>
+<tr>
+<td>Language model</td>
+<td>Trainable</td>
+</tr>
+</tbody>
+</table></div>
+<p>This stage teaches the model how to use visual information to answer different kinds of questions and follow instructions.</p>
+<p><a class="source-link" href="https://github.com/haotian-liu/LLaVA#train">Training recipe</a> · <a class="source-link" href="https://arxiv.org/abs/2310.03744">LLaVA-1.5 paper</a></p>
+<h2 id="what-loss-function-does-llava-use">8. What loss function does LLaVA use?</h2>
+<p>The training objective is next-token cross-entropy. Given an image, question and target response, the model minimizes</p>
+<div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>ℒ</mi><mo>=</mo><mi>−</mi><mfrac><mn>1</mn><mi>T</mi></mfrac><munderover><mo>∑</mo><mrow><mi>t</mi><mo>=</mo><mn>1</mn></mrow><mi>T</mi></munderover><mrow><mi>log</mi><mo>&#8289;</mo></mrow><msub><mi>P</mi><mi>θ</mi></msub><mo stretchy="false" form="prefix">(</mo><msub><mi>y</mi><mi>t</mi></msub><mo>∣</mo><msub><mi>X</mi><mi>v</mi></msub><mo>,</mo><msub><mi>X</mi><mi>q</mi></msub><mo>,</mo><msub><mi>y</mi><mrow><mo>&lt;</mo><mi>t</mi></mrow></msub><mo stretchy="false" form="postfix">)</mo><mi>.</mi></mrow><annotation encoding="application/x-tex">\mathcal L=-\frac{1}{T}\sum_{t=1}^{T}\log P_\theta(y_t\mid X_v,X_q,y_{&lt;t}).</annotation></semantics></math></div>
+<p>Here, <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>T</mi><annotation encoding="application/x-tex">T</annotation></semantics></math> represents the number of supervised response tokens. Suppose the target answer is “A red sofa.” Using four illustrative tokens gives the following losses.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Target token</th>
+<th style="text-align: right;">Assigned probability</th>
+<th style="text-align: right;">Loss</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A</td>
+<td style="text-align: right;">0.90</td>
+<td style="text-align: right;">0.105</td>
+</tr>
+<tr>
+<td>red</td>
+<td style="text-align: right;">0.60</td>
+<td style="text-align: right;">0.511</td>
+</tr>
+<tr>
+<td>sofa</td>
+<td style="text-align: right;">0.80</td>
+<td style="text-align: right;">0.223</td>
+</tr>
+<tr>
+<td>.</td>
+<td style="text-align: right;">0.95</td>
+<td style="text-align: right;">0.051</td>
+</tr>
+</tbody>
+</table></div>
+<p>The average loss is</p>
+<div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>ℒ</mi><mo>=</mo><mfrac><mrow><mn>0.105</mn><mo>+</mo><mn>0.511</mn><mo>+</mo><mn>0.223</mn><mo>+</mo><mn>0.051</mn></mrow><mn>4</mn></mfrac><mo>≈</mo><mn>0.223</mn><mi>.</mi></mrow><annotation encoding="application/x-tex">\mathcal L=\frac{0.105+0.511+0.223+0.051}{4}\approx0.223.</annotation></semantics></math></div>
+<p>The image embeddings and user instructions provide context. Their positions are masked from the assistant-response loss. During training, the correct preceding response tokens are supplied through teacher forcing.</p>
+<h2 id="why-does-llava-hallucinate-objects">9. Why does LLaVA hallucinate objects?</h2>
+<p>Suppose I remove the dog from the original image, leaving only the red sofa. I ask the model to describe the image, and it responds,</p>
+<blockquote>
+<p>A red sofa with a dog resting on it.</p>
+</blockquote>
+<p>Why might this happen?</p>
+<p>During training, the model encounters statistical relationships between objects. Sofas frequently appear alongside cushions, people, pets and coffee tables. These associations can be useful when visual information is ambiguous. They can also encourage the model to generate details that are plausible but absent.</p>
+<p>The model estimates</p>
+<div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>P</mi><mi>θ</mi></msub><mo stretchy="false" form="prefix">(</mo><mtext mathvariant="normal">next token</mtext><mo>∣</mo><mtext mathvariant="normal">image, prompt, preceding tokens</mtext><mo stretchy="false" form="postfix">)</mo><mi>.</mi></mrow><annotation encoding="application/x-tex">P_\theta(\text{next token}\mid\text{image, prompt, preceding tokens}).</annotation></semantics></math></div>
+<p>The objective encourages the correct training response. It does not explicitly require every generated object mention to be verified against a particular image region.</p>
+<p>Several factors can contribute to an incorrect answer.</p>
+<ul>
+<li>The vision encoder may produce ambiguous features.</li>
+<li>Small objects may lose detail during image preprocessing.</li>
+<li>The projector may fail to preserve information needed for a particular question.</li>
+<li>Learned language associations may outweigh weak visual evidence.</li>
+<li>Previously generated tokens may encourage additional unsupported details.</li>
+</ul>
+<p>An incorrect output alone cannot establish which component caused the failure. That requires controlled experiments.</p>
+<h2 id="what-i-took-away-from-llavas-architecture">What I took away from LLaVA’s architecture</h2>
+<p>The part I found most interesting was how much multimodal capability could be obtained by connecting two independently pretrained models through a relatively small learned transformation.</p>
+<p>But this architecture also raises an important evaluation question.</p>
+<p><strong>When a model correctly describes an image, how much of its answer comes from visual evidence, and how much comes from statistical associations learned during training?</strong></p>
+<p>A model can generate a fluent, detailed and convincing description while introducing objects that never appeared in the image. In the <a class="source-link" href="measuring-visual-hallucinations.html">companion post on visual hallucinations</a>, I look at how CHAIR, POPE and AMBER expose different parts of that problem.</p>
+<h2 id="references-and-code">References and code</h2>
+<ul>
+<li><a class="source-link" href="https://arxiv.org/abs/2304.08485">Visual Instruction Tuning — Original LLaVA paper</a></li>
+<li><a class="source-link" href="https://arxiv.org/abs/2310.03744">Improved Baselines with Visual Instruction Tuning — LLaVA-1.5</a></li>
+<li><a class="source-link" href="https://github.com/haotian-liu/LLaVA">Official LLaVA repository</a></li>
+<li><a class="source-link" href="https://github.com/haotian-liu/LLaVA/blob/main/llava/model/multimodal_encoder/clip_encoder.py">Vision encoder implementation</a></li>
+<li><a class="source-link" href="https://github.com/haotian-liu/LLaVA/blob/main/llava/model/multimodal_projector/builder.py">Multimodal projector implementation</a></li>
+<li><a class="source-link" href="https://github.com/haotian-liu/LLaVA/blob/main/llava/train/train.py">Training implementation</a></li>
+</ul>
+      </article>
+    </main>
+    <footer>
+      <nav aria-label="Contact and profiles">
+        <a href="https://github.com/HamzaMawazKhan">GitHub</a>
+        <a href="https://www.linkedin.com/in/hamzamawazkhan/">LinkedIn</a>
+        <a href="mailto:hamzamawazk@gmail.com">Email</a>
+      </nav>
+    </footer>
+  </div>
+</body>
+</html>

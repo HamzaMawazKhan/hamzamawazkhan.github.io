@@ -46,3 +46,18 @@ nav a { padding-block: .5rem; }
 .post .source-link { text-decoration: underline; text-underline-offset: .2em; }
 .equation { overflow-x: auto; padding: 1.5rem .5rem; margin: 1.5rem 0; background: #faf9f6; border: 1px solid #eee; }
 .equation math { font-size: 1.2rem; }
+
+.vision h3 { margin: 2rem 0 .8rem; font-size: 1.125rem; }
+.vision pre, .vision .flow { margin: 1.75rem 0; padding: 1.1rem; background: #faf9f6; border: 1px solid #eee; }
+.vision pre { overflow-x: auto; line-height: 1.65; }
+.vision pre code { padding: 0; background: none; overflow-wrap: normal; }
+.vision td, .vision th { white-space: normal; vertical-align: top; overflow-wrap: anywhere; }
+.vision .flow { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; text-align: center; font-size: .94rem; }
+.vision .flow div { display: flex; flex-direction: column; justify-content: space-between; }
+.vision .flow span::before { content: '↓'; display: block; color: #656565; margin: .3rem 0; }
+.vision .flow div:last-child { grid-column: 1 / -1; border-top: 1px solid #ccc; padding-top: 1rem; }
+.vision .equation math { min-width: max-content; font-size: clamp(1rem, 4vw, 1.2rem); }
+@media (max-width: 480px) {
+  .vision th, .vision td { font-size: .84rem; padding: .6rem .25rem; }
+  .vision .flow { font-size: .85rem; gap: .75rem; padding: .85rem; }
+}
