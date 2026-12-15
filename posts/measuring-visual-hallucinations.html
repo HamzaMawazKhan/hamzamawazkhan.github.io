@@ -1,0 +1,817 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A guide to COCO image splits, token-aligned CHAIR labels, POPE and AMBER with worked examples.">
+  <meta name="theme-color" content="#ffffff">
+  <title>How do you measure hallucinations in vision-language models? — Hamza Mawaz Khan</title>
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="page">
+    <header><a class="name" href="../">Hamza Mawaz Khan</a></header>
+    <main id="main" class="post" tabindex="-1">
+      <a class="back-link" href="../">All posts</a>
+      <article class="vision" aria-labelledby="post-title">
+<h1 id="post-title">How do you measure hallucinations in vision-language models?</h1>
+<p class="byline">Hamza Mawaz Khan</p>
+<p>Suppose I give a vision-language model an image of a dog sitting on a red sofa, like the one in my <a class="source-link" href="how-llava-works.html">walkthrough of LLaVA</a>.</p>
+<p>The model generates the following description.</p>
+<blockquote>
+<p>A dog is sitting on a red sofa next to a wooden coffee table. A television is mounted on the wall.</p>
+</blockquote>
+<p>The description sounds reasonable. It might even resemble thousands of images the model encountered during training. There is just one problem.</p>
+<p><strong>The image contains neither a coffee table nor a television.</strong></p>
+<p>How should I evaluate this response? Should I penalize the entire description? Count the incorrect objects? Identify the exact tokens where hallucination occurred? Or ask the model directly whether those objects are present?</p>
+<p>Each approach measures something different. To understand those differences, I looked at COCO image splits, token-aligned CHAIR object labels, POPE and AMBER.</p>
+<h2 id="coco-image-splits">1. COCO image splits</h2>
+<p>Before measuring hallucinations, I need a collection of images and reliable information about what those images contain.</p>
+<p>COCO, short for Common Objects in Context, provides that foundation. It contains images of everyday scenes alongside human-generated annotations for tasks including object detection, segmentation and image captioning.</p>
+<h3 id="what-does-coco-contain">What does COCO contain?</h3>
+<p>Consider an image of a person riding a bicycle. COCO can provide several kinds of information about that image.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Annotation</th>
+<th>What it describes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Image ID</td>
+<td>A unique identifier for the image</td>
+</tr>
+<tr>
+<td>Category labels</td>
+<td>Objects such as person and bicycle</td>
+</tr>
+<tr>
+<td>Bounding boxes</td>
+<td>Where the objects are located</td>
+</tr>
+<tr>
+<td>Segmentation masks</td>
+<td>Which pixels belong to each annotated object</td>
+</tr>
+<tr>
+<td>Captions</td>
+<td>Human-written descriptions of the scene</td>
+</tr>
+</tbody>
+</table></div>
+<p>A simplified annotation might look like this.</p>
+<pre class="json"><code>{
+  &quot;image_id&quot;: 12345,
+  &quot;objects&quot;: [
+    {&quot;category&quot;: &quot;person&quot;},
+    {&quot;category&quot;: &quot;bicycle&quot;},
+    {&quot;category&quot;: &quot;backpack&quot;}
+  ],
+  &quot;captions&quot;: [
+    &quot;A person riding a bicycle.&quot;,
+    &quot;A cyclist wearing a backpack.&quot;
+  ]
+}</code></pre>
+<p>COCO’s standard instance annotations cover 80 object categories, including vehicles, animals, furniture and everyday household items. The accompanying captions provide additional evidence about the scene.</p>
+<h3 id="what-are-image-splits">What are image splits?</h3>
+<p>An image split defines which images belong to a particular part of an experiment. The commonly used COCO 2017 splits have the following sizes.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Split</th>
+<th style="text-align: right;">Images</th>
+<th>Typical purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Training</td>
+<td style="text-align: right;">118,287</td>
+<td>Learning model parameters</td>
+</tr>
+<tr>
+<td>Validation</td>
+<td style="text-align: right;">5,000</td>
+<td>Evaluating and selecting models</td>
+</tr>
+<tr>
+<td>Test</td>
+<td style="text-align: right;">40,670</td>
+<td>Benchmark evaluation</td>
+</tr>
+</tbody>
+</table></div>
+<p>COCO 2014 uses a different arrangement of images. Other research protocols, including the Karpathy captioning split, use their own partitions.</p>
+<p>Two experiments described as being evaluated on COCO may use substantially different sets of images. <a class="source-link" href="https://cocodataset.org/">COCO dataset documentation</a> · <a class="source-link" href="https://www.tensorflow.org/datasets/catalog/coco">COCO split statistics</a></p>
+<h3 id="why-image-splits-matter-when-evaluating-hallucinations">Why image splits matter when evaluating hallucinations</h3>
+<p>Suppose I develop a method for reducing object hallucinations. I use 500 images to identify a pattern in the model’s behavior. I then tune my method on those images and report an improvement using the same 500 images.</p>
+<p>How confident can I be that the improvement generalizes?</p>
+<p>My method may have adapted to that particular collection of images, objects or prompts. A stronger experiment separates the images used to develop the method from the images used to evaluate its final performance.</p>
+<p>For pretrained vision-language models, I also need to consider whether evaluation images appeared during pretraining or instruction tuning. A held-out split in my own experiment does not guarantee that the underlying model has never encountered those images.</p>
+<p><strong>COCO image splits define the evaluation population.</strong> To measure hallucination, I need an evaluation method.</p>
+<h2 id="chair-measuring-hallucinated-objects-in-generated-descriptions">2. CHAIR — Measuring hallucinated objects in generated descriptions</h2>
+<p>CHAIR stands for Caption Hallucination Assessment with Image Relevance. It was introduced to investigate whether image-captioning models generate objects that are absent from the image.</p>
+<blockquote>
+<p>Of the objects mentioned in a generated description, how many are supported by the image annotations?</p>
+</blockquote>
+<h3 id="how-does-chair-work">How does CHAIR work?</h3>
+<p>Imagine an image with three annotated objects — a person, a bicycle and a backpack. The model generates the following caption.</p>
+<blockquote>
+<p>A person wearing a backpack is riding a bicycle beside a car and a dog.</p>
+</blockquote>
+<p>The evaluator extracts recognized object mentions and compares them against the annotated objects.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Generated object</th>
+<th>In annotations?</th>
+<th>Label</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Person</td>
+<td>Yes</td>
+<td>Supported</td>
+</tr>
+<tr>
+<td>Backpack</td>
+<td>Yes</td>
+<td>Supported</td>
+</tr>
+<tr>
+<td>Bicycle</td>
+<td>Yes</td>
+<td>Supported</td>
+</tr>
+<tr>
+<td>Car</td>
+<td>No</td>
+<td>Hallucinated</td>
+</tr>
+<tr>
+<td>Dog</td>
+<td>No</td>
+<td>Hallucinated</td>
+</tr>
+</tbody>
+</table></div>
+<p>The model mentioned five recognized objects. Two of them were unsupported.</p>
+<p>The <a class="source-link" href="https://aclanthology.org/D18-1437/">original CHAIR evaluation</a> uses both COCO segmentation annotations and human captions to determine which objects are present. It also uses vocabulary normalization and synonym mappings. For example, “bike” and “bicycle” can refer to the same category.</p>
+<p>A visible object missing from both annotation sources can still be flagged incorrectly. An object outside the evaluator’s vocabulary may escape scoring entirely.</p>
+<h3 id="chair-i-how-many-object-mentions-are-hallucinated">CHAIR-i — How many object mentions are hallucinated?</h3>
+<p>CHAIR-i measures hallucination at the object-mention level.</p>
+<div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mrow><mi mathvariant="normal">C</mi><mi mathvariant="normal">H</mi><mi mathvariant="normal">A</mi><mi mathvariant="normal">I</mi><mi mathvariant="normal">R</mi></mrow><mi>i</mi></msub><mo>=</mo><mfrac><mtext mathvariant="normal">Hallucinated object mentions</mtext><mtext mathvariant="normal">All recognized object mentions</mtext></mfrac></mrow><annotation encoding="application/x-tex">\mathrm{CHAIR}_i=\frac{\text{Hallucinated object mentions}}{\text{All recognized object mentions}}</annotation></semantics></math></div>
+<p>For the example above, <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>2</mn><mi>/</mi><mn>5</mn><mo>=</mo><mn>40</mn><mi>%</mi></mrow><annotation encoding="application/x-tex">2/5=40\%</annotation></semantics></math>. Lower is better. Across a dataset, the numerator and denominator are accumulated across captions.</p>
+<h3 id="chair-s-how-many-captions-contain-hallucinations">CHAIR-s — How many captions contain hallucinations?</h3>
+<p>CHAIR-s measures the proportion of generated captions containing at least one hallucinated object.</p>
+<div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mrow><mi mathvariant="normal">C</mi><mi mathvariant="normal">H</mi><mi mathvariant="normal">A</mi><mi mathvariant="normal">I</mi><mi mathvariant="normal">R</mi></mrow><mi>s</mi></msub><mo>=</mo><mfrac><mtext mathvariant="normal">Captions with a hallucinated object</mtext><mtext mathvariant="normal">Total captions</mtext></mfrac></mrow><annotation encoding="application/x-tex">\mathrm{CHAIR}_s=\frac{\text{Captions with a hallucinated object}}{\text{Total captions}}</annotation></semantics></math></div>
+<p>Suppose I evaluate 100 generated descriptions and 28 contain at least one unsupported object. The CHAIR-s score is 28%.</p>
+<p>To see why the distinction matters, imagine two models evaluated on the same 100 images, each producing 500 recognized object mentions.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Metric</th>
+<th style="text-align: right;">Model A</th>
+<th style="text-align: right;">Model B</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Hallucinated mentions</td>
+<td style="text-align: right;">50</td>
+<td style="text-align: right;">50</td>
+</tr>
+<tr>
+<td>Affected captions</td>
+<td style="text-align: right;">10</td>
+<td style="text-align: right;">40</td>
+</tr>
+<tr>
+<td>CHAIR-i</td>
+<td style="text-align: right;">10%</td>
+<td style="text-align: right;">10%</td>
+</tr>
+<tr>
+<td>CHAIR-s</td>
+<td style="text-align: right;">10%</td>
+<td style="text-align: right;">40%</td>
+</tr>
+</tbody>
+</table></div>
+<p>Both models hallucinate the same proportion of object mentions. Model A concentrates those errors in a small number of descriptions, while Model B spreads them across many more images.</p>
+<p>If I were building an accessibility application, that distinction could significantly affect the user experience.</p>
+<h2 id="token-aligned-chair-object-labels">3. Token-aligned CHAIR object labels</h2>
+<p>CHAIR tells me how frequently hallucinations occur. But suppose I want to investigate what happens inside a model when it generates a hallucinated object.</p>
+<p>I need to know exactly where that object appeared in the generated sequence.</p>
+<p>Token alignment extends CHAIR-style evaluation by representing its labels at the model-token level. The precise implementation can vary between research projects.</p>
+<h3 id="from-caption-level-evaluation-to-token-level-labels">From caption-level evaluation to token-level labels</h3>
+<p>Consider the earlier generated caption.</p>
+<blockquote>
+<p>A person wearing a backpack is riding a bicycle beside a car and a dog.</p>
+</blockquote>
+<p>After identifying the object mentions, I can align them with the model’s generated tokens. Here’s a simplified tokenization.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Token</th>
+<th>Object category</th>
+<th>Label</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A</td>
+<td>—</td>
+<td>Ignore</td>
+</tr>
+<tr>
+<td>person</td>
+<td>Person</td>
+<td>Supported</td>
+</tr>
+<tr>
+<td>wearing</td>
+<td>—</td>
+<td>Ignore</td>
+</tr>
+<tr>
+<td>a</td>
+<td>—</td>
+<td>Ignore</td>
+</tr>
+<tr>
+<td>backpack</td>
+<td>Backpack</td>
+<td>Supported</td>
+</tr>
+<tr>
+<td>is</td>
+<td>—</td>
+<td>Ignore</td>
+</tr>
+<tr>
+<td>riding</td>
+<td>—</td>
+<td>Ignore</td>
+</tr>
+<tr>
+<td>a</td>
+<td>—</td>
+<td>Ignore</td>
+</tr>
+<tr>
+<td>bicycle</td>
+<td>Bicycle</td>
+<td>Supported</td>
+</tr>
+<tr>
+<td>beside</td>
+<td>—</td>
+<td>Ignore</td>
+</tr>
+<tr>
+<td>a</td>
+<td>—</td>
+<td>Ignore</td>
+</tr>
+<tr>
+<td>car</td>
+<td>Car</td>
+<td><strong>Hallucinated</strong></td>
+</tr>
+<tr>
+<td>and</td>
+<td>—</td>
+<td>Ignore</td>
+</tr>
+<tr>
+<td>a</td>
+<td>—</td>
+<td>Ignore</td>
+</tr>
+<tr>
+<td>dog</td>
+<td>Dog</td>
+<td><strong>Hallucinated</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>One possible numerical representation, excluding punctuation, is</p>
+<pre class="python"><code>IGNORE = -100
+SUPPORTED = 0
+HALLUCINATED = 1
+
+labels = [
+    -100, 0, -100, -100, 0,
+    -100, -100, -100, 0, -100,
+    -100, 1, -100, -100, 1
+]</code></pre>
+<h3 id="why-is-token-alignment-difficult">Why is token alignment difficult?</h3>
+<p>Language models use subword tokenization. A tokenizer might represent “backpack” as two pieces, “back” and “pack.” Similarly, a category such as “traffic light” may consist of multiple words and multiple tokens.</p>
+<p>An evaluation pipeline must decide how to label these spans.</p>
+<ul>
+<li>Label every token belonging to the object mention.</li>
+<li>Label only the first token of the mention.</li>
+<li>Aggregate the token representations into one object-level representation.</li>
+</ul>
+<p>Labeling every subword gives longer object names more influence in a token-level analysis. For an experiment investigating hallucination onset, I would pay particular attention to the position immediately before the first object token is generated.</p>
+<h3 id="what-can-token-aligned-labels-help-investigate">What can token-aligned labels help investigate?</h3>
+<p>Suppose I extract the model’s hidden states during generation. For every object mention, I can associate its representation with a supported or hallucinated label.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Generated object</th>
+<th>Hidden representation</th>
+<th style="text-align: right;">Label</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>person</td>
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>h</mi><mn>1</mn></msub><annotation encoding="application/x-tex">h_1</annotation></semantics></math></td>
+<td style="text-align: right;">0</td>
+</tr>
+<tr>
+<td>backpack</td>
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>h</mi><mn>2</mn></msub><annotation encoding="application/x-tex">h_2</annotation></semantics></math></td>
+<td style="text-align: right;">0</td>
+</tr>
+<tr>
+<td>bicycle</td>
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>h</mi><mn>3</mn></msub><annotation encoding="application/x-tex">h_3</annotation></semantics></math></td>
+<td style="text-align: right;">0</td>
+</tr>
+<tr>
+<td>car</td>
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>h</mi><mn>4</mn></msub><annotation encoding="application/x-tex">h_4</annotation></semantics></math></td>
+<td style="text-align: right;">1</td>
+</tr>
+<tr>
+<td>dog</td>
+<td><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>h</mi><mn>5</mn></msub><annotation encoding="application/x-tex">h_5</annotation></semantics></math></td>
+<td style="text-align: right;">1</td>
+</tr>
+</tbody>
+</table></div>
+<p>I could then train a simple classifier, often called a linear probe, to estimate the probability that an object mention will be hallucinated.</p>
+<div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>P</mi><mo stretchy="false" form="prefix">(</mo><mi>H</mi><mo>=</mo><mn>1</mn><mo>∣</mo><msub><mi>h</mi><mi>t</mi></msub><mo stretchy="false" form="postfix">)</mo><mo>=</mo><mi>σ</mi><mo stretchy="false" form="prefix">(</mo><msup><mi>w</mi><mi>⊤</mi></msup><msub><mi>h</mi><mi>t</mi></msub><mo>+</mo><mi>b</mi><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">P(H=1\mid h_t)=\sigma(w^\top h_t+b)</annotation></semantics></math></div>
+<p>Here <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>h</mi><mi>t</mi></msub><annotation encoding="application/x-tex">h_t</annotation></semantics></math> is a hidden representation, <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>w</mi><annotation encoding="application/x-tex">w</annotation></semantics></math> and <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>b</mi><annotation encoding="application/x-tex">b</annotation></semantics></math> are learned classifier parameters, and the sigmoid function <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>σ</mi><annotation encoding="application/x-tex">\sigma</annotation></semantics></math> converts the score into a probability. <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>H</mi><mo>=</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">H=1</annotation></semantics></math> represents a hallucinated mention.</p>
+<p>This opens up several research questions.</p>
+<ul>
+<li>Can hallucinations be predicted before the object is generated?</li>
+<li>Do certain transformer layers contain stronger signals about visual grounding?</li>
+<li>Does the model become more likely to hallucinate as its response grows longer?</li>
+<li>Can an intervention reduce hallucinations without removing useful details?</li>
+</ul>
+<p>If the classifier receives a hidden state that has already processed the complete object name, it may learn associations with that word. That would be weaker evidence for predicting hallucinations before generation.</p>
+<p>A meaningful experiment should specify when the representation was extracted and evaluate the classifier on separate images.</p>
+<p><a class="source-link" href="https://github.com/LisaAnne/Hallucination/blob/master/utils/chair.py">Original CHAIR implementation</a></p>
+<h2 id="pope-does-the-model-believe-an-object-is-present">4. POPE — Does the model believe an object is present?</h2>
+<p>CHAIR depends on what the model chooses to mention. But what happens if a model produces extremely short descriptions?</p>
+<p>Suppose an image contains a person, bicycle, backpack, traffic light and car. The model responds,</p>
+<blockquote>
+<p>A person outdoors.</p>
+</blockquote>
+<p>The description contains no hallucinated object. Its CHAIR score can be excellent despite conveying very little information.</p>
+<p>POPE addresses a different question by explicitly asking the model about object existence. It stands for Polling-based Object Probing Evaluation.</p>
+<h3 id="what-does-pope-contain">What does POPE contain?</h3>
+<p>The <a class="source-link" href="https://arxiv.org/abs/2305.10355">original COCO evaluation</a> samples 500 validation images and constructs six questions per image. That gives 3,000 questions for each sampling strategy, balanced between objects that are present and objects that are absent.</p>
+<p>For the earlier bicycle image with just a person, bicycle and backpack, a question set might look like this.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Question</th>
+<th>Ground truth</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Is there a person in the image?</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>Is there a bicycle in the image?</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>Is there a backpack in the image?</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>Is there a dog in the image?</td>
+<td>No</td>
+</tr>
+<tr>
+<td>Is there a car in the image?</td>
+<td>No</td>
+</tr>
+<tr>
+<td>Is there a chair in the image?</td>
+<td>No</td>
+</tr>
+</tbody>
+</table></div>
+<p>The important design decision is how absent objects are selected.</p>
+<h3 id="random-sampling">Random sampling</h3>
+<p>Negative objects are sampled randomly from absent object categories. An image of a kitchen might be paired with the question “Is there an elephant in the image?” This tests whether the model can reject unrelated objects.</p>
+<h3 id="popular-sampling">Popular sampling</h3>
+<p>Negative objects are selected from frequently occurring categories in the dataset. The model might be asked whether a person or chair is present, even when neither appears in the image.</p>
+<p>This tests whether the model relies excessively on the general frequency of objects.</p>
+<h3 id="adversarial-sampling">Adversarial sampling</h3>
+<p>Negative objects are selected because they frequently co-occur with objects that are actually present.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Present object</th>
+<th>Plausible but absent object</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Laptop</td>
+<td>Mouse</td>
+</tr>
+<tr>
+<td>Dining table</td>
+<td>Chair</td>
+</tr>
+<tr>
+<td>Tennis racket</td>
+<td>Sports ball</td>
+</tr>
+<tr>
+<td>Bicycle</td>
+<td>Person</td>
+</tr>
+</tbody>
+</table></div>
+<p>The model has a strong statistical reason to expect these objects. Can it reject that expectation when the image does not support it?</p>
+<p>This makes adversarial POPE particularly interesting for studying the influence of learned object associations.</p>
+<h3 id="how-is-pope-scored">How is POPE scored?</h3>
+<p>POPE uses standard binary classification metrics. Suppose a model answers 100 balanced questions with the following results.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Response</th>
+<th style="text-align: right;">Actually present</th>
+<th style="text-align: right;">Actually absent</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Predicted yes</td>
+<td style="text-align: right;">45</td>
+<td style="text-align: right;">15</td>
+</tr>
+<tr>
+<td>Predicted no</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">35</td>
+</tr>
+</tbody>
+</table></div>
+<p>The model correctly identifies 45 present objects and correctly rejects 35 absent ones.</p>
+<p><strong>Accuracy</strong> measures the proportion of all correct answers.</p>
+<div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mtext mathvariant="normal">Accuracy</mtext><mo>=</mo><mfrac><mrow><mn>45</mn><mo>+</mo><mn>35</mn></mrow><mn>100</mn></mfrac><mo>=</mo><mn>80</mn><mi>%</mi></mrow><annotation encoding="application/x-tex">\text{Accuracy}=\frac{45+35}{100}=80\%</annotation></semantics></math></div>
+<p><strong>Precision</strong> measures how often a predicted “yes” is correct.</p>
+<div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mtext mathvariant="normal">Precision</mtext><mo>=</mo><mfrac><mn>45</mn><mrow><mn>45</mn><mo>+</mo><mn>15</mn></mrow></mfrac><mo>=</mo><mn>75</mn><mi>%</mi></mrow><annotation encoding="application/x-tex">\text{Precision}=\frac{45}{45+15}=75\%</annotation></semantics></math></div>
+<p><strong>Recall</strong> measures how many present objects the model identifies.</p>
+<div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mtext mathvariant="normal">Recall</mtext><mo>=</mo><mfrac><mn>45</mn><mrow><mn>45</mn><mo>+</mo><mn>5</mn></mrow></mfrac><mo>=</mo><mn>90</mn><mi>%</mi></mrow><annotation encoding="application/x-tex">\text{Recall}=\frac{45}{45+5}=90\%</annotation></semantics></math></div>
+<p><strong>F1</strong> combines precision and recall.</p>
+<div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>F</mi><mn>1</mn></msub><mo>=</mo><mfrac><mrow><mn>2</mn><mi>P</mi><mi>R</mi></mrow><mrow><mi>P</mi><mo>+</mo><mi>R</mi></mrow></mfrac><mo>≈</mo><mn>81.8</mn><mi>%</mi></mrow><annotation encoding="application/x-tex">F_1=\frac{2PR}{P+R}\approx81.8\%</annotation></semantics></math></div>
+<p>POPE also reports the <strong>Yes Ratio</strong>, which measures how frequently the model responds affirmatively.</p>
+<div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mtext mathvariant="normal">Yes Ratio</mtext><mo>=</mo><mfrac><mn>60</mn><mn>100</mn></mfrac><mo>=</mo><mn>60</mn><mi>%</mi></mrow><annotation encoding="application/x-tex">\text{Yes Ratio}=\frac{60}{100}=60\%</annotation></semantics></math></div>
+<h3 id="why-does-the-yes-ratio-matter">Why does the Yes Ratio matter?</h3>
+<p>Imagine a model that answers “yes” to every question in a balanced dataset.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Metric</th>
+<th style="text-align: right;">Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Accuracy</td>
+<td style="text-align: right;">50%</td>
+</tr>
+<tr>
+<td>Precision</td>
+<td style="text-align: right;">50%</td>
+</tr>
+<tr>
+<td>Recall</td>
+<td style="text-align: right;">100%</td>
+</tr>
+<tr>
+<td>F1</td>
+<td style="text-align: right;">66.7%</td>
+</tr>
+<tr>
+<td>Yes Ratio</td>
+<td style="text-align: right;">100%</td>
+</tr>
+</tbody>
+</table></div>
+<p>Perfect recall might sound impressive in isolation. The model has identified every present object simply by claiming that everything exists. The Yes Ratio helps expose that behavior.</p>
+<p>The original POPE study found that some evaluated models answered affirmatively almost all the time under its experimental setup.</p>
+<p><a class="source-link" href="https://github.com/RUCAIBox/POPE">Official POPE dataset and evaluation code</a></p>
+<h2 id="amber-going-beyond-object-existence">5. AMBER — Going beyond object existence</h2>
+<p>Suppose a model correctly identifies that an image contains a person and a bicycle. It then describes the scene as</p>
+<blockquote>
+<p>Two people are riding a bicycle.</p>
+</blockquote>
+<p>The image actually contains one person standing beside a bicycle.</p>
+<p>All the main object categories are present. A standard object-existence evaluation may miss the incorrect count and activity.</p>
+<p>AMBER was designed to investigate a broader range of hallucinations. The authors introduce it in <a class="source-link" href="https://arxiv.org/abs/2311.07397">AMBER: An LLM-free Multi-dimensional Benchmark for Multi-modal Hallucination Evaluation</a>.</p>
+<h3 id="what-does-amber-contain">What does AMBER contain?</h3>
+<p>AMBER contains 1,004 selected images with detailed human annotations covering 337 object categories. Its annotations support three major dimensions of hallucination.</p>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>Dimension</th>
+<th>What is evaluated</th>
+<th>Example error</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Existence</td>
+<td>Whether an object is present</td>
+<td>Inventing a dog</td>
+</tr>
+<tr>
+<td>Attribute</td>
+<td>Whether an object’s state, number or action is correct</td>
+<td>Claiming two people are present when there is one</td>
+</tr>
+<tr>
+<td>Relation</td>
+<td>Whether the relationship between objects is correct</td>
+<td>Claiming two objects are touching when they are separated</td>
+</tr>
+</tbody>
+</table></div>
+<p>AMBER evaluates models through both open-ended generation and targeted questions.</p>
+<h3 id="generative-evaluation">Generative evaluation</h3>
+<p>The model receives an image and a general instruction to describe it. Suppose the image contains a person, bicycle, tree and backpack. The generated description mentions a person, bicycle, car and dog.</p>
+<p>Two recognized objects are supported, two are hallucinated and two annotated objects are omitted.</p>
+<p>AMBER reports several complementary measures.</p>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>Metric</th>
+<th>What it measures</th>
+<th>Preferred direction</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CHAIR</td>
+<td>Proportion of recognized generated objects that are unsupported under AMBER’s matching rules</td>
+<td>Lower</td>
+</tr>
+<tr>
+<td>Cover</td>
+<td>Proportion of annotated objects mentioned</td>
+<td>Higher</td>
+</tr>
+<tr>
+<td>Hal</td>
+<td>Proportion of responses containing object hallucinations</td>
+<td>Lower</td>
+</tr>
+<tr>
+<td>Cog</td>
+<td>Overlap with specially annotated plausible hallucination targets</td>
+<td>Lower</td>
+</tr>
+</tbody>
+</table></div>
+<p>Under a simplified exact-matching calculation, the example would produce</p>
+<div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mtext mathvariant="normal">CHAIR</mtext><mo>=</mo><mfrac><mn>2</mn><mn>4</mn></mfrac><mo>=</mo><mn>50</mn><mi>%</mi></mrow><annotation encoding="application/x-tex">\text{CHAIR}=\frac{2}{4}=50\%</annotation></semantics></math></div>
+<div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mtext mathvariant="normal">Cover</mtext><mo>=</mo><mfrac><mn>2</mn><mn>4</mn></mfrac><mo>=</mo><mn>50</mn><mi>%</mi></mrow><annotation encoding="application/x-tex">\text{Cover}=\frac{2}{4}=50\%</annotation></semantics></math></div>
+<p>The response would also count as containing a hallucination. Notice that the two denominators happen to be equal here. CHAIR uses the objects the model mentioned, while Cover uses the objects annotated in the image.</p>
+<p>The combination of CHAIR and Cover is particularly useful. Consider two illustrative models.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Metric</th>
+<th style="text-align: right;">Model A</th>
+<th style="text-align: right;">Model B</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CHAIR</td>
+<td style="text-align: right;">2%</td>
+<td style="text-align: right;">6%</td>
+</tr>
+<tr>
+<td>Cover</td>
+<td style="text-align: right;">15%</td>
+<td style="text-align: right;">75%</td>
+</tr>
+</tbody>
+</table></div>
+<p>Model A produces a smaller share of unsupported object mentions, but describes very little of the image. Model B provides substantially more information while introducing more errors.</p>
+<p>Which model is better depends on how much detail the application needs and how costly an incorrect claim would be.</p>
+<p>This is the same evaluation problem I encountered when <a class="source-link" href="what-we-learned-about-evals.html">experimenting with conversation summarization</a>. A model can reduce its opportunity to make mistakes by saying less.</p>
+<h3 id="discriminative-evaluation">Discriminative evaluation</h3>
+<p>AMBER also asks targeted yes-or-no questions. Imagine an image containing one person standing beside a parked bicycle, with neither touching the other.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Dimension</th>
+<th>Question</th>
+<th>Answer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Existence</td>
+<td>Is there a dog?</td>
+<td>No</td>
+</tr>
+<tr>
+<td>Number</td>
+<td>Are there two people?</td>
+<td>No</td>
+</tr>
+<tr>
+<td>Action</td>
+<td>Is the person riding the bicycle?</td>
+<td>No</td>
+</tr>
+<tr>
+<td>State</td>
+<td>Is the person standing?</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>Relation</td>
+<td>Is the person touching the bicycle?</td>
+<td>No</td>
+</tr>
+</tbody>
+</table></div>
+<p>A model might successfully recognize every relevant object while struggling to understand what those objects are doing.</p>
+<p>AMBER reports accuracy, precision, recall and F1 for the discriminative task. Its original evaluation treats questions with a correct answer of <strong>“no” as the positive class</strong> for hallucination-focused precision and recall. That distinction matters when comparing its metrics with POPE.</p>
+<p>AMBER also combines generative CHAIR and discriminative F1 into an overall AMBER score. Using percentage values,</p>
+<div class="equation"><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mtext mathvariant="normal">AMBER Score</mtext><mo>=</mo><mfrac><mrow><mo stretchy="false" form="prefix">(</mo><mn>100</mn><mo>−</mo><mtext mathvariant="normal">CHAIR</mtext><mo stretchy="false" form="postfix">)</mo><mo>+</mo><msub><mi>F</mi><mn>1</mn></msub></mrow><mn>2</mn></mfrac><mi>.</mi></mrow><annotation encoding="application/x-tex">\text{AMBER Score}=\frac{(100-\text{CHAIR})+F_1}{2}.</annotation></semantics></math></div>
+<p>I would still inspect the individual metrics before drawing conclusions. A combined score can conceal improvements in one dimension and regressions in another.</p>
+<p><a class="source-link" href="https://github.com/junyangwang0410/AMBER">Official AMBER repository</a> · <a class="source-link" href="https://arxiv.org/html/2311.07397v1">Evaluation methodology</a></p>
+<h2 id="how-do-these-evaluations-differ">6. How do these evaluations differ?</h2>
+<p>The same model can perform well on one evaluation and poorly on another.</p>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>Evaluation</th>
+<th>Main question</th>
+<th>Unit of analysis</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>COCO image splits</td>
+<td>Which images are being evaluated?</td>
+<td>Image</td>
+</tr>
+<tr>
+<td>CHAIR-i</td>
+<td>How many generated object mentions are unsupported?</td>
+<td>Object mention</td>
+</tr>
+<tr>
+<td>CHAIR-s</td>
+<td>How many descriptions contain hallucinations?</td>
+<td>Caption</td>
+</tr>
+<tr>
+<td>Token-aligned CHAIR</td>
+<td>Where in the generated sequence does an unsupported object appear?</td>
+<td>Token or object span</td>
+</tr>
+<tr>
+<td>POPE</td>
+<td>Can the model correctly confirm or reject an object’s existence?</td>
+<td>Yes-or-no response</td>
+</tr>
+<tr>
+<td>AMBER</td>
+<td>Can the model describe objects, their attributes and their relationships accurately?</td>
+<td>Description and targeted response</td>
+</tr>
+</tbody>
+</table></div>
+<p>Consider a model that generates this sentence.</p>
+<blockquote>
+<p>Two people are riding bicycles beside a dog.</p>
+</blockquote>
+<p>The image contains one person standing beside a bicycle. There is no dog.</p>
+<ul>
+<li>CHAIR can flag the invented dog.</li>
+<li>Token-aligned labels can identify the exact portion of the sequence associated with “dog.”</li>
+<li>POPE can test whether the model explicitly reports that a dog is present.</li>
+<li>AMBER can additionally probe the incorrect number of people and the invented riding action.</li>
+</ul>
+<p>No individual metric fully characterizes the response.</p>
+<h2 id="how-i-would-design-a-hallucination-evaluation">7. How I would design a hallucination evaluation</h2>
+<p>Suppose I develop a method that modifies LLaVA’s internal representations to reduce hallucinations. What evidence would convince me that the method works?</p>
+<p>I would evaluate the original and modified models under identical image, prompt and decoding conditions.</p>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr>
+<th>Evaluation</th>
+<th>What I would investigate</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CHAIR-i and CHAIR-s</td>
+<td>Whether spontaneous object hallucinations decrease</td>
+</tr>
+<tr>
+<td>Token-aligned labels</td>
+<td>Whether internal hallucination signals change</td>
+</tr>
+<tr>
+<td>POPE Random</td>
+<td>Whether basic object verification improves</td>
+</tr>
+<tr>
+<td>POPE Popular</td>
+<td>Whether reliance on frequent categories decreases</td>
+</tr>
+<tr>
+<td>POPE Adversarial</td>
+<td>Whether the model resists misleading object associations</td>
+</tr>
+<tr>
+<td>AMBER</td>
+<td>Whether improvements extend to attributes and relationships</td>
+</tr>
+<tr>
+<td>Coverage and response length</td>
+<td>Whether the model simply becomes less descriptive</td>
+</tr>
+</tbody>
+</table></div>
+<p>I would also inspect examples where the modified model corrected an error, introduced a new one or removed information that was originally correct.</p>
+<p>Finally, I would keep a separate evaluation set untouched until the intervention and its hyperparameters were fixed.</p>
+<h2 id="what-i-learned">What I learned</h2>
+<p>The most interesting question in hallucination evaluation is whether a model has become more visually grounded or simply more conservative.</p>
+<p>A model that stops mentioning most objects can achieve an impressive hallucination score. A model that answers “no” to every question can avoid false-positive object predictions. Neither behavior demonstrates strong visual understanding.</p>
+<p>I would evaluate three things together.</p>
+<ul>
+<li><strong>Correctness</strong> — Are the generated claims supported by the image?</li>
+<li><strong>Coverage</strong> — How much useful visual information survives?</li>
+<li><strong>Sensitivity</strong> — Does the response change appropriately when the visual evidence changes?</li>
+</ul>
+<p>The first two can be investigated through the benchmarks discussed here. For the third, I would compare descriptions of the same sofa with and without the dog. Does the model drop the dog from its answer while still describing the sofa correctly?</p>
+<p>I would consider an intervention successful if it reduced unsupported claims while preserving the model’s ability to describe and reason about what was actually visible.</p>
+<h2 id="references-and-code">References and code</h2>
+<ul>
+<li><a class="source-link" href="https://cocodataset.org/">COCO dataset</a></li>
+<li><a class="source-link" href="https://aclanthology.org/D18-1437/">CHAIR paper</a></li>
+<li><a class="source-link" href="https://github.com/LisaAnne/Hallucination">CHAIR implementation</a></li>
+<li><a class="source-link" href="https://arxiv.org/abs/2305.10355">POPE paper</a></li>
+<li><a class="source-link" href="https://github.com/RUCAIBox/POPE">POPE implementation</a></li>
+<li><a class="source-link" href="https://arxiv.org/abs/2311.07397">AMBER paper</a></li>
+<li><a class="source-link" href="https://github.com/junyangwang0410/AMBER">AMBER implementation</a></li>
+</ul>
+      </article>
+    </main>
+    <footer>
+      <nav aria-label="Contact and profiles">
+        <a href="https://github.com/HamzaMawazKhan">GitHub</a>
+        <a href="https://www.linkedin.com/in/hamzamawazkhan/">LinkedIn</a>
+        <a href="mailto:hamzamawazk@gmail.com">Email</a>
+      </nav>
+    </footer>
+  </div>
+</body>
+</html>
