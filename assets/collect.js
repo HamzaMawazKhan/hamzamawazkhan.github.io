@@ -1,3 +1,4 @@
+// Install only after configuring an owner-operated HTTPS endpoint.
 (() => {
   const endpoint = document.currentScript.dataset.endpoint;
   if (!endpoint || !endpoint.startsWith('https://') ||
@@ -15,6 +16,29 @@
     source = host === location.hostname ? 'Internal' : sources[name] || 'Other';
   }
   const page = location.pathname === '/index.html' ? '/' : location.pathname;
-  fetch(endpoint, {method:'POST',body:page+'|'+source,mode:'cors',
-    credentials:'omit',referrerPolicy:'no-referrer',keepalive:true}).catch(() => {});
+  // Share only a UTC date across tabs, never a browser identifier.
+  const key = 'hmk.lastCountedDay';
+  async function count() {
+    const today = new Date().toISOString().slice(0, 10);
+    let first = false;
+    try {
+      if (localStorage.getItem(key) !== today) {
+        localStorage.setItem(key, today);
+        first = true;
+      }
+    } catch { /* Storage disabled: count only the page view. */ }
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST', body: page + '|' + source + (first ? '|first' : ''),
+        mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', keepalive: true
+      });
+      if (response.ok) return;
+    } catch { /* Allow the next page to retry a failed first visit. */ }
+    try {
+      if (first && localStorage.getItem(key) === today) localStorage.removeItem(key);
+    } catch { /* Storage may have been disabled. */ }
+  }
+  // Serialize simultaneous first visits from separate tabs when supported.
+  if (navigator.locks) navigator.locks.request(key, count).catch(() => {});
+  else count();
 })();
