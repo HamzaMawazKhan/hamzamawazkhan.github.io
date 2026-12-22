@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="How SFT, DPO, PPO and GRPO learn from feedback, illustrated with one conversation and results from 200 summaries.">
+  <meta name="theme-color" content="#ffffff">
+  <title>How post-training works, one mistake at a time — Hamza Mawaz Khan</title>
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../styles.css">
+  <script defer src="/assets/collect.js" data-endpoint="https://hmk-blog-counts.anonyhrhehe.chatgpt.site/view"></script>
+  <style>
+    .training .math { margin: 1.5rem 0; background: #f1f7f5; padding: 1rem; text-align: center; font: italic clamp(1rem, 3vw, 1.25rem)/1.55 Georgia, serif; overflow-wrap: anywhere; }
+    .training p a { text-decoration: underline; text-underline-offset: .2em; }
+    .training blockquote { line-height: 1.7; }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="page">
+    <header><a class="name" href="../">Hamza Mawaz Khan</a></header>
+    <main id="main" class="post" tabindex="-1">
+      <a class="back-link" href="../">All posts</a>
+      <article class="training" aria-labelledby="post-title">
+
+<h1 id="post-title">How post-training works, one mistake at a time</h1>
+<p class="byline">Hamza Mawaz Khan</p>
+<p>I tried to teach a language model to keep track of who said what. On 200 conversations, my revised training method fixed eight speaker errors. It also introduced nine.</p>
+<p>To see why, consider two summaries of the same conversation.</p>
+<blockquote><b>Alex</b> — Can you send me the report tomorrow?<br><b>Sarah</b> — Sure, I’ll send it before noon.</blockquote>
+<p><b>A.</b> Sarah will send Alex the report before noon tomorrow.<br><b>B.</b> Alex will send Sarah the report before noon tomorrow.</p>
+<p>Same words. Opposite promises.</p>
+<h2>What would make A more likely?</h2>
+<p>A model writes one token at a time. Multiply those token probabilities to get the probability of the summary. Logs turn multiplication into addition.</p>
+<div class="math">log P(summary) = Σ log P(next token | context)</div>
+<p>All four methods adjust the model’s weights through these log probabilities. <strong>What tells them which way to push?</strong></p>
+<figure><a href="../assets/post-training/pipelines.png"><img src="../assets/post-training/pipelines.png" width="1400" height="930" alt="SFT compares predictions with target tokens. DPO compares preferences against a frozen model. PPO compares returns with a critic’s estimate. GRPO compares rewards within a group."></a></figure>
+<p><small>The examples below use illustrative numbers. The final graph shows my experiment.</small></p>
+<h2>SFT · Show it the answer</h2>
+<p>With supervised fine-tuning, I give the model A. Suppose “Sarah” is one token and the model gives it a 20% chance of coming first. How much should that mistake cost?</p>
+<div class="math">Token loss = −ln P(Sarah) = 1.61</div>
+<figure><a href="../assets/post-training/sft.png"><img src="../assets/post-training/sft.png" width="1400" height="670" alt="The loss drops from 1.61 at 20% probability to 0.11 at 90%."></a></figure>
+<p>Doubling the probability from 10% to 20% cuts the loss by 0.69. Going from 80% to 90% saves only 0.12. The steepest penalty falls on correct tokens the model considered unlikely.</p>
+<p>But every token contributes. The model can get better at “before noon tomorrow” and lower its average loss while still swapping the names. What if I show it that exact mistake?</p>
+<h2>DPO · Teach the difference</h2>
+<p>In <a href="https://arxiv.org/abs/2305.18290">Direct Preference Optimization</a>, I mark A as better than B. A frozen copy of the starting model tells me how much preference I inherited.</p>
+<p>Suppose the frozen model favors B two to one. My updated model favors A three to one. The shift in odds is <b>3 ÷ ½ = 6</b>.</p>
+<p>The Bradley–Terry model treats the score gap between two choices as log odds. The sigmoid converts log odds into a probability.</p>
+<div class="math">P(A preferred) = σ(β ln 6)<br>At β = 1, that’s 6 ÷ 7 ≈ 86%</div>
+<figure><a href="../assets/post-training/dpo.png"><img src="../assets/post-training/dpo.png" width="1400" height="670" alt="At beta one, unchanged odds give a loss of 0.69. A sixfold increase lowers it to 0.15."></a></figure>
+<p>DPO minimizes −ln P(A preferred). β scales the gap. With no change from the reference, the predicted preference is 50–50, even if A was already more likely.</p>
+<p>That works with saved pairs. How could I learn from mistakes the model makes today?</p>
+<h2>PPO · Learn from a surprise</h2>
+<p>In <a href="https://arxiv.org/abs/2203.02155">classic reinforcement learning from human feedback</a>, people rank answers. A reward model learns those preferences and scores fresh attempts. A second model, the <em>critic</em>, predicts how well an attempt will go.</p>
+<p>If I expected 0.4 and got 0.6, the surprise, or <em>advantage</em>, is +0.2. Here’s the basic policy gradient update for one sampled token, before clipping.</p>
+<div class="math">Δθ = learning rate × advantage × ∇<sub>θ</sub> log P(token)</div>
+<p>The gradient points toward weights that make this token more likely. Positive advantage follows that arrow. Negative advantage reverses it. Bigger surprises give bigger pushes.</p>
+<figure><a href="../assets/post-training/ppo.png"><img src="../assets/post-training/ppo.png" width="1400" height="670" alt="For a positive advantage of one and clipping epsilon 0.2, the PPO objective flattens at a probability ratio of 1.2."></a></figure>
+<p><a href="https://spinningup.openai.com/en/latest/algorithms/ppo.html">Proximal Policy Optimization</a> limits that incentive. If “Sarah” started at 20%, reaching 24% gives a ratio of 1.2. At the clipping threshold shown above, this positive example earns no extra credit for going further. Other updates can still move the probability.</p>
+<h2>GRPO · Compare attempts on the same problem</h2>
+<p>Could I skip training the critic? <a href="https://arxiv.org/abs/2402.03300">Group Relative Policy Optimization</a> generates several answers to one prompt and uses the group as its baseline.</p>
+<p>Give a complete answer 1, two incomplete answers 0.5 each, and the speaker swap −1. The mean is 0.25 and the standard deviation is 0.75.</p>
+<div class="math">Advantage = (score − 0.25) ÷ 0.75</div>
+<figure><a href="../assets/post-training/grpo.png"><img src="../assets/post-training/grpo.png" width="1400" height="670" alt="The complete answer gets +1, both incomplete answers get +0.33, and the reversed answer gets −1.67."></a></figure>
+<p><strong>Both incomplete answers get a positive push.</strong> The speaker swap dragged the average down. If all four attempts scored equally, there’d be no relative signal.</p>
+<p>Why use this for <a href="https://arxiv.org/html/2501.12948v1">reasoning models such as DeepSeek-R1</a>? For coding tasks, I can run tests on several attempts and reward passing solutions without writing a demonstration. I trade critic training for extra samples, and my tests can still miss bugs.</p>
+<h2>Did it fix the speaker swaps?</h2>
+<p>I compared three models on the same 200 DialogSum conversations. An AI reviewer checked each summary against its source with model names hidden.</p>
+<figure><a href="../assets/post-training/results.png"><img src="../assets/post-training/results.png" width="1400" height="670" alt="Of 200 summaries, SFT had 74 speaker errors, original GRPO had 72 and revised GRPO had 73."></a></figure>
+<p>Eight fixes and nine new errors took GRPO from 72 flagged summaries to 73. The paired 95% bootstrap interval ran from 3.5 points better to 4.5 points worse. I couldn’t call it a win.</p>
+<p>Then I let a larger model pick from five revised summaries per conversation. Speaker errors fell from <b>73 to 67</b>. Other factual errors rose from <b>59 to 71</b>.</p>
+<p>That changed what I’d measure next. Consider one last summary.</p>
+<blockquote>The report will be sent.</blockquote>
+<p>Zero speaker swaps. Also no sender, no recipient and no deadline. Next time, I’d count a summary as successful only if it preserves the whole promise.</p>
+      </article>
+    </main>
+    <footer>
+      <nav aria-label="Contact and profiles">
+        <a href="https://github.com/HamzaMawazKhan">GitHub</a>
+        <a href="https://www.linkedin.com/in/hamzamawazkhan/">LinkedIn</a>
+        <a href="mailto:hamzamawazk@gmail.com">Email</a>
+      </nav>
+    </footer>
+  </div>
+</body>
+</html>
