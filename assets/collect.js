@@ -21,20 +21,30 @@
     }
   } catch { /* Direct or withheld referral. */ }
   const page = location.pathname === '/index.html' ? '/' : location.pathname;
-  // Share only a UTC date across tabs, never a browser identifier.
+  // Random daily token shared across tabs. Never reuse it on a later UTC day.
   const key = 'hmk.lastCountedDay';
   async function count() {
     const today = new Date().toISOString().slice(0, 10);
     let status = 'repeat';
+    const event = globalThis.crypto?.randomUUID?.();
+    let token = '-';
     try {
-      if (localStorage.getItem(key) !== today) {
+      const prior = localStorage.getItem(key);
+      if (event) {
+        const [day, saved] = (localStorage.getItem('hmk.daily') || '').split('|');
+        token = day === today && /^[0-9a-f-]{36}$/.test(saved) ? saved : crypto.randomUUID();
+        localStorage.setItem('hmk.daily', today + '|' + token);
+        if (localStorage.getItem('hmk.daily') !== today + '|' + token) throw Error();
+      }
+      if (prior !== today) {
         localStorage.setItem(key, today);
         status = localStorage.getItem(key) === today ? 'new' : 'unavailable';
       }
     } catch { status = 'unavailable'; }
+    const prefix = event ? 'v2|' + event + '|' + (status === 'unavailable' ? '-' : token) + '|' : '';
     try {
       const response = await fetch(endpoint, {
-        method: 'POST', body: page + '|' + source + '|' + status + (referral ? '|' + referral : ''),
+        method: 'POST', body: prefix + page + '|' + source + '|' + status + (referral ? '|' + referral : ''),
         mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', keepalive: true
       });
       if (response.ok) return;
